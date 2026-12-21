@@ -1,0 +1,10 @@
+{
+  "name": "stock-all-know",
+  "version": "1.5.2",
+  "description": "股海萬事通 — 台股與ETF AI分析 (v1.5.2)",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "update-data": "node scripts/update_all_data.mjs && node scripts/patch_thermo_2_12.mjs"
+  }
+}

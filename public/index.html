@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <meta name="theme-color" content="#0d1324" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="股海萬事通" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>股海萬事通 — 台股與ETF AI分析 v1.5.2</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="主選單">
+      <div class="brand-box">
+        <div class="brand-title-row">
+          <h1 class="brand-title">股海萬事通</h1>
+          <button id="sidebar-close-btn" class="icon-btn mobile-only" aria-label="關閉側欄">✕</button>
+        </div>
+        <div class="brand-sub-row">
+          <span class="brand-subtitle">台股與ETF AI分析</span>
+          <span id="app-version-badge" class="version-badge">v1.5.2</span>
+        </div>
+        <div class="brand-meta-note">
+          <span id="sidebar-data-date">盤後資料載入中…</span>
+          <span class="schedule-hint">盤後更新・約晚間 18:30 後換上</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section">
+          <div class="nav-group-label">ETF 與全市場工具</div>
+          <!-- ETF介紹 fixed at top of sidebar with ETF count -->
+          <button class="nav-item" data-nav="etf-home">
+            <span class="nav-icon">◈</span>
+            <span class="nav-text">ETF介紹</span>
+            <span id="nav-etf-count" class="nav-badge">378</span>
+          </button>
+          <button class="nav-item" data-nav="etf-compare">
+            <span class="nav-icon">⇄</span>
+            <span class="nav-text">ETF比較</span>
+            <span id="nav-compare-count" class="nav-badge subtle">2</span>
+          </button>
+          <button class="nav-item" data-nav="dividend-calendar">
+            <span class="nav-icon">📅</span>
+            <span class="nav-text">配息行事曆</span>
+          </button>
+          <button class="nav-item" data-nav="market-thermometer">
+            <span class="nav-icon">🌡️</span>
+            <span class="nav-text">大盤風險</span>
+            <span id="nav-thermo-badge" class="nav-badge subtle">--</span>
+          </button>
+          <button class="nav-item" data-nav="portfolio-xray">
+            <span class="nav-icon">🩻</span>
+            <span class="nav-text">投資組合</span>
+          </button>
+          <button class="nav-item" data-nav="dca-sim">
+            <span class="nav-icon">📈</span>
+            <span class="nav-text">定期定額</span>
+          </button>
+          <button class="nav-item" data-nav="ai-advisor">
+            <span class="nav-icon">🧭</span>
+            <span class="nav-text">AI 投資顧問</span>
+          </button>
+          <button class="nav-item" data-nav="ma-screener">
+            <span class="nav-icon">⚡</span>
+            <span class="nav-text">均線多頭篩選</span>
+          </button>
+          <button class="nav-item" data-nav="inst-ranking">
+            <span class="nav-icon">🏛️</span>
+            <span class="nav-text">三大法人排行</span>
+          </button>
+          <button class="nav-item" data-nav="manual">
+            <span class="nav-icon">📖</span>
+            <span class="nav-text">使用說明</span>
+          </button>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-group-label highlight-group">個股分析・技術面（16 功能）</div>
+          <button class="nav-item active" data-nav="stock" data-tab="overview"><span class="nav-icon">01</span><span class="nav-text">一屏 9 面板總覽</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="kline"><span class="nav-icon">02</span><span class="nav-text">K 線工作台</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="momentum"><span class="nav-icon">03</span><span class="nav-text">主力動能</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="institutional"><span class="nav-icon">04</span><span class="nav-text">法人動向</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="pair"><span class="nav-icon">05</span><span class="nav-text">雙股對比（含息）</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="backtest"><span class="nav-icon">06</span><span class="nav-text">策略回測（含息）</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="alerts"><span class="nav-icon">07</span><span class="nav-text">持倉警示</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="watchlist"><span class="nav-icon">08</span><span class="nav-text">自選選股</span><span id="nav-watch-count" class="nav-badge subtle">0</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="report"><span class="nav-icon">09</span><span class="nav-text">任務報告匯出</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="starchain"><span class="nav-icon">10</span><span class="nav-text">產業星鏈</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="peers"><span class="nav-icon">11</span><span class="nav-text">產業比較</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="fundamental"><span class="nav-icon">12</span><span class="nav-text">基本面與估值結論</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="valuation"><span class="nav-icon">13</span><span class="nav-text">財報估值河流</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="chiprisk"><span class="nav-icon">14</span><span class="nav-text">籌碼風險熱區</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="aieval"><span class="nav-icon">15</span><span class="nav-text">AI 研判（透明規則）</span></button>
+          <button class="nav-item" data-nav="stock" data-tab="news"><span class="nav-icon">16</span><span class="nav-text">相關新聞</span></button>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrapper">
+      <!-- Mobile Top Bar (No horizontal scroll needed for "? 說明") -->
+      <header class="mobile-header mobile-only">
+        <div class="mobile-brand-left">
+          <button id="mobile-menu-btn" class="icon-btn" aria-label="開啟選單">☰</button>
+          <div class="mobile-brand-stack">
+            <div class="mobile-brand-main">股海萬事通</div>
+            <div class="mobile-brand-sub">
+              <span>台股與ETF AI分析</span>
+              <span class="version-badge sm">v1.5.2</span>
+            </div>
+          </div>
+        </div>
+        <button id="mobile-help-btn" class="help-quick-btn" type="button">？ 說明</button>
+      </header>
+
+      <!-- Mobile Primary Quick Nav Bar (First button is ETF介紹, followed immediately by ETF比較, 配息行事曆, 大盤風險, 投資組合, 定期定額, 個股總覽, 自選等) -->
+      <nav id="mobile-quick-nav" class="mobile-quick-nav mobile-only" aria-label="手機快速導覽">
+        <button class="m-nav-pill" data-nav="etf-home">ETF介紹 <span id="m-etf-count">378</span></button>
+        <button class="m-nav-pill" data-nav="etf-compare">ETF比較</button>
+        <button class="m-nav-pill" data-nav="dividend-calendar">配息行事曆</button>
+        <button class="m-nav-pill" data-nav="market-thermometer">大盤風險</button>
+        <button class="m-nav-pill" data-nav="portfolio-xray">投資組合</button>
+        <button class="m-nav-pill" data-nav="dca-sim">定期定額</button>
+        <button class="m-nav-pill active" data-nav="stock" data-tab="overview">個股分析</button>
+        <button class="m-nav-pill" data-nav="inst-ranking">法人排行</button>
+        <button class="m-nav-pill" data-nav="ma-screener">均線多頭</button>
+        <button class="m-nav-pill" data-nav="ai-advisor">顧問試算</button>
+      </nav>
+
+      <!-- Global Top Search & Data Freshness Bar (Hidden ONLY on strict ETF Category Page per rule!) -->
+      <header id="global-topbar" class="global-topbar">
+        <div class="topbar-search-area">
+          <div id="global-search-mount" class="search-mount-full"></div>
+        </div>
+        <div class="topbar-status-area">
+          <span id="topbar-date-pill" class="date-status-pill">盤後資料日期：--</span>
+          <span class="update-clock-note">盤後更新（今日資料約晚間 18:30 後換上）</span>
+          <button id="topbar-watchlist-btn" class="ghost-btn sm" type="button">★ 自選股 (<span id="top-watch-count">0</span>)</button>
+          <button id="topbar-help-btn" class="ghost-btn sm desktop-only" type="button">？ 使用說明</button>
+        </div>
+      </header>
+
+      <!-- Main Dynamic View Container -->
+      <main id="main-content" class="main-content">
+        <div class="loading-state">正在載入台股與全部 ETF 盤後資料庫…</div>
+      </main>
+
+      <!-- Honest Footer -->
+      <footer class="app-footer">
+        <div>
+          <strong>誠實與風險聲明：</strong>本系統採用臺灣證券交易所、證券櫃檯買賣中心、臺灣集中保管結算所、期交所及公開財經資訊之<strong>盤後資料</strong>（每日約晚間 18:30 後更新當日行情），非盤中即時報價。全站報酬預設採「配息再投入＋分割還原」之<strong>含息口徑</strong>（均線多頭篩選除外，採盤後未還原收盤價）。所有評分與 AI 研判皆為公開透明之量化規則整理，<strong>不提供任何買賣建議、不預測股價漲跌、不保證未來獲利</strong>。
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Disambiguation Modal ("多個相近結果列出讓使用者選，不猜") -->
+  <div id="disambig-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="disambig-title">找到多個相近結果，請選擇標的</h3>
+        <button id="disambig-close" class="icon-btn" aria-label="關閉">✕</button>
+      </div>
+      <p class="modal-sub">為確保分析準確，系統不自動猜測代號，請點選您要查詢的項目：</p>
+      <div id="disambig-list" class="disambig-list"></div>
+    </div>
+  </div>
+
+  <!-- Toast Message -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

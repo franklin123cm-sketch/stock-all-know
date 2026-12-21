@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: stock-all-know
+    runtime: node
+    plan: free
+    buildCommand: echo "Ready"
+    startCommand: node server/index.mjs
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0

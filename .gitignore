@@ -1,0 +1,5 @@
+node_modules/
+.env
+*.log
+scripts/probe_*.mjs
+scripts/inspect_*.mjs

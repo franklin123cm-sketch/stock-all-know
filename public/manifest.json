@@ -1,0 +1,17 @@
+{
+  "name": "股海萬事通 — 台股與ETF AI分析",
+  "short_name": "股海萬事通",
+  "description": "台股與全部 ETF 盤後 AI 分析 v1.5.2",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090e1a",
+  "theme_color": "#0d1324",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

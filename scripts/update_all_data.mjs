@@ -127,10 +127,15 @@ async function main() {
   console.log('=== 股海萬事通 v1.5.2 盤後資料建置與自動更新引擎啟動 ===');
   await fs.mkdir(HIST_DIR, { recursive: true });
 
-  // 1. Fetch ISIN master + TWSE/TPEx daily quotes + PE/PB/Yield + all_etf.txt + TDCC
+  // 1. Fetch ISIN master + TWSE/TPEx daily quotes + PE/PB/Yield + all_etf.txt + TDCC (with resilient cloud fallbacks if overseas runner IP hits geo-timeout on specific gov endpoints)
   console.log('[1/8] 抓取證交所/櫃買 ISIN 掛牌主檔、當日收盤行情、本益比殖利率、ETF 淨值與集保股權分散表...');
+  let prevSecurities = [];
+  try {
+    prevSecurities = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'securities.json'), 'utf-8'));
+  } catch {}
+
   const [
-    isinMap,
+    isinMapFetched,
     sitcaMap,
     twseQuotes,
     twseBwibbu,
@@ -139,15 +144,26 @@ async function main() {
     allEtfNavRaw,
     tdccCsv
   ] = await Promise.all([
-    fetchIsinMaster(),
-    fetchSitcaAnnualExpenseRatios(),
-    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL'),
-    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL'),
-    fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes'),
-    fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis'),
-    fetchJson('https://mis.twse.com.tw/stock/data/all_etf.txt'),
-    fetchText('https://opendata.tdcc.com.tw/getOD.ashx?id=1-5', 'utf-8', { timeout: 45000 }).catch(() => '')
+    fetchIsinMaster().catch(e => { console.warn('  [Warn] ISIN fallback to cached master:', e.message); return new Map(); }),
+    fetchSitcaAnnualExpenseRatios().catch(() => new Map()),
+    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', { timeout: 20000 }).catch(e => { console.warn('  [Warn] TWSE_STOCK_DAY_ALL:', e.message); return []; }),
+    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', { timeout: 20000 }).catch(() => []),
+    fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes', { timeout: 20000 }).catch(e => { console.warn('  [Warn] TPEX_QUOTES:', e.message); return []; }),
+    fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis', { timeout: 20000 }).catch(() => []),
+    fetchJson('https://mis.twse.com.tw/stock/data/all_etf.txt', { timeout: 20000 }).catch(() => ({})),
+    fetchText('https://opendata.tdcc.com.tw/getOD.ashx?id=1-5', 'utf-8', { timeout: 25000 }).catch(() => '')
   ]);
+
+  const isinMap = isinMapFetched.size > 0 ? isinMapFetched : new Map(prevSecurities.map(s => [s.code, {
+    code: s.code,
+    name: s.name,
+    market: s.market,
+    section: s.section || (s.isEtf ? 'ETF' : '股票'),
+    isEtf: Boolean(s.isEtf),
+    listingDate: s.listingDate,
+    industry: s.industry
+  }]));
+  const prevSecByCode = new Map(prevSecurities.map(s => [s.code, s]));
 
   console.log(`  -> ISIN 總筆數: ${isinMap.size}, SITCA 匹配表筆數: ${sitcaMap.size}`);
 
@@ -160,6 +176,7 @@ async function main() {
   for (const [code, info] of isinMap.entries()) {
     // Exclude ETNs (020xxx) if any slipped in
     if (info.section === 'ETN' || /^020\d{3}/.test(code)) continue;
+    const prevS = prevSecByCode.get(code);
     secMap.set(code, {
       code,
       name: info.name,
@@ -179,9 +196,9 @@ async function main() {
       volumeShares: 0,
       volumeLots: 0,
       tradeValue: 0,
-      pe: null,
-      pb: null,
-      dividendYield: null
+      pe: prevS?.pe ?? null,
+      pb: prevS?.pb ?? null,
+      dividendYield: prevS?.dividendYield ?? null
     });
   }
 
@@ -349,6 +366,15 @@ async function main() {
     console.log(`  -> 集保千張大戶資料解析完成 (${tdccDate}): 共 ${tdccMap.size} 檔`);
   }
 
+  if (tdccMap.size === 0) {
+    try {
+      const prevTdcc = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'tdcc_holdings.json'), 'utf-8'));
+      if (prevTdcc?.tdccDate) tdccDate = prevTdcc.tdccDate;
+      for (const [k, v] of Object.entries(prevTdcc?.records || {})) tdccMap.set(k, v);
+      console.log(`  -> 沿用既有集保快取 (${tdccDate}): 共 ${tdccMap.size} 檔`);
+    } catch {}
+  }
+
   // 2. Fetch Benchmark Indices (^TWII, ^TWOII, ^VIX, ^IRX) to get exact last 20 trading dates + Market Thermometer series
   console.log('[2/8] 抓取加權指數(^TWII)、櫃買指數(^TWOII)、VIX恐慌指數(^VIX)與美國利率指標...');
   const [twiiChart, twoiiChart, vixChart, irxChart] = await Promise.all([
@@ -359,6 +385,13 @@ async function main() {
   ]);
 
   const recent20Dates = (twiiChart?.bars || []).slice(-20).map(b => b.date);
+  if (recent20Dates.length === 0 && (!twseQuotes || twseQuotes.length === 0)) {
+    throw new Error('無外部網路連線（證交所與 Yahoo Finance 皆無法連線），中止更新以保護既有資料');
+  }
+  if ((!twseQuotes || twseQuotes.length === 0) && recent20Dates.length > 0) {
+    latestDataDate = recent20Dates[recent20Dates.length - 1];
+    for (const s of secMap.values()) s.dataDate = latestDataDate;
+  }
   if (recent20Dates.length > 0 && !recent20Dates.includes(latestDataDate) && latestDataDate > recent20Dates[recent20Dates.length - 1]) {
     recent20Dates.push(latestDataDate);
     if (recent20Dates.length > 20) recent20Dates.shift();
@@ -489,6 +522,21 @@ async function main() {
 
   // Compute 1d / 5d / 20d institutional net lots for every security
   const instSummaryMap = new Map();
+  if (instByCode.size === 0) {
+    try {
+      const prevInst = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'institutional_20d.json'), 'utf-8'));
+      for (const [k, v] of Object.entries(prevInst?.records || {})) {
+        instSummaryMap.set(k, v);
+        const sec = secMap.get(k);
+        if (sec) {
+          sec.foreign5dLots = v.d5?.foreignLots ?? null;
+          sec.foreign1dLots = v.d1?.foreignLots ?? null;
+          sec.trust5dLots = v.d5?.trustLots ?? null;
+          sec.instTotal5dLots = v.d5?.totalLots ?? null;
+        }
+      }
+    } catch {}
+  }
   for (const [code, arr] of instByCode.entries()) {
     arr.sort((a, b) => a.date.localeCompare(b.date));
     const sumSlice = (n) => {

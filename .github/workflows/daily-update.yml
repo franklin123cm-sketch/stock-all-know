@@ -24,6 +24,7 @@ jobs:
       - name: Fetch latest TWSE / TPEx / TDCC post-market data
         env:
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+          NODE_TLS_REJECT_UNAUTHORIZED: '0'
         run: |
           node scripts/update_all_data.mjs
           node scripts/patch_thermo_2_12.mjs

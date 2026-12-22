@@ -16,17 +16,17 @@ function parseNum(v) {
 }
 
 // 1. Check TWSE official MI_INDEX for TAIEX
-const miInd = await fetchJson('https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=IND&response=json');
+const miInd = await fetchJson('https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=IND&response=json', { timeout: 15000 }).catch(() => null);
 const indRows = miInd?.tables?.[0]?.data || [];
 const taiexRow = indRows.find(r => String(r[0]).includes('發行量加權股價指數'));
 console.log('Official TWSE TAIEX row:', taiexRow);
 
 // 2. Fetch TPEx 5Y history via FinMind TaiwanStockPrice (data_id=TPEx) + official tpex_index
 const [tpexFinMind, tpexNowArr] = await Promise.all([
-  fetchJson('https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=TPEx&start_date=2021-01-01').catch(() => null),
-  fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_index').catch(() => [])
+  fetchJson('https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=TPEx&start_date=2021-01-01', { timeout: 15000 }).catch(() => null),
+  fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_index', { timeout: 15000 }).catch(() => [])
 ]);
-const tpexLatest = tpexNowArr?.[tpexNowArr.length - 1];
+const tpexLatest = tpexNowArr?.[tpexNowArr.length - 1] || (tpexFinMind?.data?.length ? { Close: tpexFinMind.data.at(-1).close } : null);
 const tpexClose = parseNum(tpexLatest?.Close);
 let tpexAth = tpexClose;
 if (Array.isArray(tpexFinMind?.data) && tpexFinMind.data.length > 0) {
@@ -43,7 +43,7 @@ const tpexFromAthPct = (tpexClose && tpexAth) ? round(((tpexClose - tpexAth) / t
 console.log('TPEx:', { tpexClose, tpexAth, tpexFromAthPct });
 
 // 3. Parse TAIFEX Foreign TX Futures Net Open Interest accurately
-const taifexHtml = await fetchText('https://www.taifex.com.tw/cht/3/futContractsDate', 'utf-8');
+const taifexHtml = await fetchText('https://www.taifex.com.tw/cht/3/futContractsDate', 'utf-8', { timeout: 15000 }).catch(() => '');
 let foreignTxNetOi = null;
 const tableMatches = [...taifexHtml.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
 let inTxSection = false;

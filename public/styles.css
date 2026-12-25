@@ -1752,3 +1752,52 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   left: auto !important;
   top: auto !important;
 }
+
+.tv-symbol-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.tv-symbol-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.tv-symbol-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: #38bdf8;
+}
+.tv-sym-caret {
+  font-size: 11px;
+  color: #7dd3fc;
+}
+.tv-symbol-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 120;
+  width: min(380px, 88vw);
+  background: #141e36;
+  border: 1px solid #38bdf8;
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
+}
+.tv-symbol-pop-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #7dd3fc;
+  margin-bottom: 6px;
+}
+.tv-symbol-pop .ac-dropdown {
+  max-height: 280px;
+}

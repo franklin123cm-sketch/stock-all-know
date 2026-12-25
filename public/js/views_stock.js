@@ -15,7 +15,7 @@ import {
   showToast
 } from './state.js';
 import { mountAutocomplete } from './autocomplete.js';
-import { mountTradingViewWorkbench } from './kline_tv.js?v=20261225c';
+import { mountTradingViewWorkbench } from './kline_tv.js?v=20261225d';
 import {
   renderMultiLineSvg,
   renderRadarSvg,
@@ -47,6 +47,7 @@ let stockPayloadCache = null;
 let klineUi = { sub: 'kd', overlay: 'ma', bars: 90 };
 let pairUi = { codeB: '0050', period: '1y', data: null };
 let btUi = { shortPeriod: 5, longPeriod: 20, years: 3, customResult: null };
+let tvKeepFullscreen = false;
 
 export async function renderStockAnalysisView(container, navigateFn) {
   const topbar = document.getElementById('global-topbar');
@@ -1176,7 +1177,17 @@ function renderTab16News(p) {
 
 function bindTabSpecificEvents(tab, p, container, navigateFn) {
   if (tab === 'kline') {
-    mountTradingViewWorkbench(document.getElementById('tv-kline-mount'), p);
+    mountTradingViewWorkbench(document.getElementById('tv-kline-mount'), p, {
+      startFullscreen: tvKeepFullscreen,
+      onFullscreenChange: (fs) => { tvKeepFullscreen = Boolean(fs); },
+      onSwitchSymbol: (newCode, keepFs) => {
+        tvKeepFullscreen = Boolean(keepFs);
+        navigateFn('stock', { code: newCode, tab: 'kline' });
+      }
+    });
+  } else if (tvKeepFullscreen) {
+    tvKeepFullscreen = false;
+    document.body.style.overflow = '';
   }
 
   if (tab === 'pair') {

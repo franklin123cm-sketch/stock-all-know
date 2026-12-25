@@ -1,4 +1,5 @@
 import { apiGet, esc, fmtInt, fmtNum, showToast } from './state.js';
+import { mountAutocomplete } from './autocomplete.js';
 
 const STORAGE_DRAW_PREFIX = 'sak_tv_drawings_v1_';
 const STORAGE_SPLIT_KEY = 'sak_tv_main_ratio_v1';
@@ -181,7 +182,7 @@ function isTextType(type) {
   return type === 'text' || type === 'note' || type === 'pricenote';
 }
 
-export function mountTradingViewWorkbench(container, stockPayload) {
+export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   if (!container || !stockPayload?.security) return;
 
   const sec = stockPayload.security;
@@ -197,7 +198,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   let activeColor = DRAW_COLORS_20[0];
   let openFlyoutId = null;
   let colorPaletteOpen = false;
-  let isFullscreen = false;
+  let isFullscreen = Boolean(opts.startFullscreen);
   let mainRatio = loadMainRatio();
 
   let scaleMode = 'normal';
@@ -291,7 +292,16 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       <!-- Top Bar -->
       <div class="tv-topbar">
         <div class="tv-tb-left">
-          <strong class="tv-symbol">${esc(code)} ${esc(sec.name)}</strong>
+          <div class="tv-symbol-wrap" id="tv-symbol-wrap">
+            <button type="button" class="tv-symbol tv-symbol-btn" id="tv-symbol-btn" title="點擊切換股票／ETF（可輸入代號或名稱）">
+              <span>${esc(code)} ${esc(sec.name)}</span>
+              <span class="tv-sym-caret">▾</span>
+            </button>
+            <div class="tv-symbol-pop hidden" id="tv-symbol-pop">
+              <div class="tv-symbol-pop-title">切換標的（輸入代號或名稱）</div>
+              <div id="tv-symbol-ac"></div>
+            </div>
+          </div>
           <div class="tv-tf-group">
             ${TIMEFRAMES.map(t => `<button type="button" class="tv-tf-btn ${t.id === tf ? 'active' : ''}" data-tf="${t.id}">${t.label}</button>`).join('')}
           </div>
@@ -1728,16 +1738,67 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   root.querySelector('#tv-reset-btn')?.addEventListener('click', resetScaleAndView);
 
   const fsBtn = root.querySelector('#tv-fs-btn');
-  const toggleFullscreen = () => {
-    isFullscreen = !isFullscreen; root.classList.toggle('tv-fullscreen', isFullscreen);
+  const applyFullscreenUi = () => {
+    root.classList.toggle('tv-fullscreen', isFullscreen);
     document.body.style.overflow = isFullscreen ? 'hidden' : '';
-    fsBtn.textContent = isFullscreen ? '✕ 退出全螢幕' : '⛶ 全螢幕';
+    if (fsBtn) fsBtn.textContent = isFullscreen ? '✕ 退出全螢幕' : '⛶ 全螢幕';
+  };
+  const toggleFullscreen = () => {
+    isFullscreen = !isFullscreen;
+    applyFullscreenUi();
+    if (typeof opts.onFullscreenChange === 'function') opts.onFullscreenChange(isFullscreen);
     layoutSizes(); renderAll();
   };
   fsBtn?.addEventListener('click', toggleFullscreen);
+  if (isFullscreen) applyFullscreenUi();
+
+  // Symbol Switcher Popover (click symbol badge to search & switch stock/ETF directly, works in fullscreen!)
+  const symWrap = root.querySelector('#tv-symbol-wrap');
+  const symBtn = root.querySelector('#tv-symbol-btn');
+  const symPop = root.querySelector('#tv-symbol-pop');
+  const symAcHost = root.querySelector('#tv-symbol-ac');
+  if (symAcHost) {
+    mountAutocomplete(symAcHost, {
+      placeholder: '輸入代號或名稱（如 2330、台積、0050）',
+      buttonText: '切換',
+      clearOnSelect: true,
+      onSelect: (chosen) => {
+        if (!chosen?.code) return;
+        symPop?.classList.add('hidden');
+        if (chosen.code === code) return;
+        if (typeof opts.onSwitchSymbol === 'function') {
+          opts.onSwitchSymbol(chosen.code, isFullscreen);
+        }
+      }
+    });
+  }
+  symPop?.addEventListener('click', (e) => e.stopPropagation());
+  symBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!symPop) return;
+    const willOpen = symPop.classList.contains('hidden');
+    if (willOpen) {
+      openFlyoutId = null; root.querySelectorAll('.tv-flyout').forEach(f => f.classList.add('hidden'));
+      colorPaletteOpen = false; colorPopup?.classList.add('hidden');
+      toggleScaleMenu(false); drawMenu?.classList.add('hidden');
+      symPop.classList.remove('hidden');
+      const acInput = symPop.querySelector('.ac-input');
+      if (acInput) {
+        acInput.value = '';
+        setTimeout(() => acInput.focus(), 10);
+      }
+    } else {
+      symPop.classList.add('hidden');
+    }
+  });
 
   document.addEventListener('keydown', (e) => {
     if (!document.body.contains(root)) return;
+    if (e.key === 'Escape' && symPop && !symPop.classList.contains('hidden')) {
+      e.preventDefault();
+      symPop.classList.add('hidden');
+      return;
+    }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedDrawingIdx != null) { e.preventDefault(); deleteSelectedDrawing(); }
     else if (e.key === 'Escape') {
@@ -1751,13 +1812,20 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     else if (e.altKey && e.key.toLowerCase() === 'l') { e.preventDefault(); scaleMode = scaleMode === 'log' ? 'normal' : 'log'; syncScaleMenuChecks(); renderAll(); }
   });
 
-  window.addEventListener('click', () => {
+  window.addEventListener('click', (e) => {
+    if (!document.body.contains(root)) return;
+    if (symPop && !symPop.classList.contains('hidden') && !symWrap?.contains(e.target)) {
+      symPop.classList.add('hidden');
+    }
     if (openFlyoutId) { openFlyoutId = null; root.querySelectorAll('.tv-flyout').forEach(f => f.classList.add('hidden')); }
     if (colorPaletteOpen) { colorPaletteOpen = false; colorPopup.classList.add('hidden'); }
     toggleScaleMenu(false); drawMenu.classList.add('hidden');
   });
 
-  window.addEventListener('resize', () => { layoutSizes(); renderAll(); });
+  window.addEventListener('resize', () => {
+    if (!document.body.contains(root)) return;
+    layoutSizes(); renderAll();
+  });
 
   layoutSizes();
   renderAll();

@@ -1137,13 +1137,13 @@ function renderTab15AiEval(p) {
   const ai = p.aiEval;
   const themes = [
     // 1. 技術面趨勢 — 琥珀橘
-    { accent: '#f59e0b', title: '#fde68a', score: '#fbbf24', border: 'rgba(245,158,11,0.45)', bg: 'linear-gradient(145deg, rgba(245,158,11,0.14), rgba(23,33,58,0.92))' },
+    { accent: '#f59e0b', title: '#fef3c7', score: '#fcd34d', border: 'rgba(245,158,11,0.78)', bg: 'linear-gradient(145deg, rgba(217,119,6,0.42), rgba(120,53,15,0.34))' },
     // 2. 法人與大戶籌碼 — 亮紫
-    { accent: '#a855f7', title: '#e9d5ff', score: '#c084fc', border: 'rgba(168,85,247,0.45)', bg: 'linear-gradient(145deg, rgba(168,85,247,0.14), rgba(23,33,58,0.92))' },
+    { accent: '#a855f7', title: '#f3e8ff', score: '#d8b4fe', border: 'rgba(168,85,247,0.78)', bg: 'linear-gradient(145deg, rgba(147,51,234,0.42), rgba(88,28,135,0.34))' },
     // 3. 基本面與財務健康 — 翠綠
-    { accent: '#10b981', title: '#a7f3d0', score: '#34d399', border: 'rgba(16,185,129,0.45)', bg: 'linear-gradient(145deg, rgba(16,185,129,0.14), rgba(23,33,58,0.92))' },
+    { accent: '#10b981', title: '#d1fae5', score: '#6ee7b7', border: 'rgba(16,185,129,0.78)', bg: 'linear-gradient(145deg, rgba(5,150,105,0.42), rgba(6,78,59,0.34))' },
     // 4. 估值與波動風控 — 玫紅珊瑚
-    { accent: '#f43f5e', title: '#fecdd3', score: '#fb7185', border: 'rgba(244,63,94,0.45)', bg: 'linear-gradient(145deg, rgba(244,63,94,0.14), rgba(23,33,58,0.92))' }
+    { accent: '#f43f5e', title: '#ffe4e6', score: '#fda4af', border: 'rgba(244,63,94,0.78)', bg: 'linear-gradient(145deg, rgba(225,29,72,0.42), rgba(136,19,55,0.34))' }
   ];
   return `
     <div class="card">

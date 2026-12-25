@@ -7,6 +7,7 @@ import { fetchText, fetchJson } from '../scripts/lib/sitca_and_isin.mjs';
 import { round, parseYahooChart, computeTotalReturns, computeRiskAndMA } from '../scripts/lib/quant_metrics.mjs';
 import {
   computeTechnicalSeries,
+  aggregateBars,
   runMaBacktest,
   buildEtfComparison,
   analyzePortfolioXRay,
@@ -38,6 +39,45 @@ let DB = {
 };
 
 const newsCache = new Map(); // code -> { ts, items }
+const intradayKlineCache = new Map(); // `${code}_${tf}` -> { ts, payload }
+
+async function fetchIntradayBars(sec, tf) {
+  const key = `${sec.code}_${tf}`;
+  const cached = intradayKlineCache.get(key);
+  if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.payload;
+
+  const yahooSym = `${sec.code}.${sec.market === '上市' ? 'TW' : 'TWO'}`;
+  const rangeMap = { '15m': '60d', '30m': '60d', '60m': '60d' };
+  const range = rangeMap[tf] || '60d';
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=${range}&interval=${encodeURIComponent(tf)}`;
+  try {
+    const json = await fetchJson(url, { timeout: 12000 });
+    const res = json?.chart?.result?.[0];
+    const ts = res?.timestamp || [];
+    const q = res?.indicators?.quote?.[0] || {};
+    const bars = [];
+    for (let i = 0; i < ts.length; i++) {
+      const c = q.close?.[i];
+      if (c == null || !Number.isFinite(c) || c <= 0) continue;
+      // Convert UTC timestamp to Taiwan local datetime YYYY-MM-DD HH:mm
+      const dt = new Date((ts[i] + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+      bars.push({
+        date: dt,
+        open: round(q.open?.[i] ?? c, 2),
+        high: round(q.high?.[i] ?? c, 2),
+        low: round(q.low?.[i] ?? c, 2),
+        close: round(c, 2),
+        adjClose: round(c, 2),
+        volume: Math.round(q.volume?.[i] ?? 0)
+      });
+    }
+    const payload = { bars, notice: bars.length > 0 ? `盤中歷史分 K（${tf}）資料來自公開行情（近 60 日，延遲/收盤參考）` : null };
+    intradayKlineCache.set(key, { ts: Date.now(), payload });
+    return payload;
+  } catch {
+    return { bars: [], notice: `目前無法取得 ${sec.code} 的 ${tf} 分 K 公開資料` };
+  }
+}
 
 async function loadDatabase() {
   const readJson = async (fname, fallback = {}) => {
@@ -809,6 +849,42 @@ const server = http.createServer(async (req, res) => {
       if (!hist) return sendJson(res, 404, { error: `找不到 ${code} 的歷史日線資料` });
       const bt = runMaBacktest(hist.bars, body);
       return sendJson(res, 200, { code, name: hist.name, dataDate: DB.meta.dataDate, backtest: bt });
+    }
+
+    if (pathname.startsWith('/api/kline/') && req.method === 'GET') {
+      const code = decodeURIComponent(pathname.slice('/api/kline/'.length)).trim().toUpperCase();
+      const tfRaw = urlObj.searchParams.get('tf') || '1d';
+      const allowedTf = new Set(['15m', '30m', '60m', '1d', '1w', '1M']);
+      const tf = allowedTf.has(tfRaw) ? tfRaw : '1d';
+      const sec = DB.secMap.get(code);
+      if (!sec) return sendJson(res, 404, { error: `找不到代號「${code}」` });
+
+      let sourceBars = [];
+      let notice = null;
+      if (tf === '15m' || tf === '30m' || tf === '60m') {
+        const resIntraday = await fetchIntradayBars(sec, tf);
+        sourceBars = resIntraday.bars || [];
+        notice = resIntraday.notice;
+        if (sourceBars.length === 0) {
+          const hist = await getOrFetchHistory(code);
+          sourceBars = hist?.bars || [];
+          notice = `目前無法取得 ${sec.code} 的 ${tf} 分 K 資料，已暫時顯示日 K 線。`;
+        }
+      } else {
+        const hist = await getOrFetchHistory(code);
+        const dailyBars = hist?.bars || [];
+        sourceBars = (tf === '1w' || tf === '1M') ? aggregateBars(dailyBars, tf) : dailyBars;
+      }
+
+      const tech = computeTechnicalSeries(sourceBars, 800);
+      return sendJson(res, 200, {
+        code: sec.code,
+        name: sec.name,
+        timeframe: tf,
+        dataDate: sec.dataDate || DB.meta.dataDate,
+        notice,
+        series: tech.series
+      });
     }
 
     if (pathname.startsWith('/api/stock/') && req.method === 'GET') {

@@ -4,10 +4,53 @@
 import { round, calcSMA, calcRSI, computeTotalReturns, computeRiskAndMA } from '../scripts/lib/quant_metrics.mjs';
 
 /**
+ * Aggregate daily bars into Weekly ('1w') or Monthly ('1M') OHLCV bars
+ */
+export function aggregateBars(bars, timeframe) {
+  if (!Array.isArray(bars) || bars.length === 0) return [];
+  if (timeframe !== '1w' && timeframe !== '1M') return bars;
+
+  const getKey = (dateStr) => {
+    const dOnly = String(dateStr).slice(0, 10);
+    if (timeframe === '1M') return dOnly.slice(0, 7); // YYYY-MM
+    // ISO week Monday key
+    const dt = new Date(`${dOnly}T00:00:00Z`);
+    const day = dt.getUTCDay() || 7; // 1..7 Mon..Sun
+    dt.setUTCDate(dt.getUTCDate() - (day - 1));
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const groups = new Map();
+  for (const b of bars) {
+    const key = getKey(b.date);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        date: b.date,
+        open: b.open,
+        high: b.high ?? b.close,
+        low: b.low ?? b.close,
+        close: b.close,
+        adjClose: b.adjClose ?? b.close,
+        volume: b.volume || 0
+      });
+    } else {
+      const g = groups.get(key);
+      g.date = b.date; // use latest trading day in that week/month as display date
+      if ((b.high ?? b.close) > g.high) g.high = b.high ?? b.close;
+      if ((b.low ?? b.close) < g.low) g.low = b.low ?? b.close;
+      g.close = b.close;
+      g.adjClose = b.adjClose ?? b.close;
+      g.volume += (b.volume || 0);
+    }
+  }
+  return Array.from(groups.values());
+}
+
+/**
  * Compute technical indicator series for K-Line Workbench:
  * MA5, MA10, MA20, MA60, MA120, Bollinger(20, 2), KD(9,3,3), RSI(14), MACD(12,26,9), OBV, Volume Profile
  */
-export function computeTechnicalSeries(bars) {
+export function computeTechnicalSeries(bars, keepCount = 600) {
   if (!bars || bars.length === 0) return { series: [], volumeProfile: [], volatilityCone: null };
   const n = bars.length;
   const closes = bars.map(b => b.close);
@@ -112,8 +155,8 @@ export function computeTechnicalSeries(bars) {
     obvArr[i] = obv;
   }
 
-  // Keep last 260 trading days for responsive charting
-  const startIdx = Math.max(0, n - 260);
+  // Keep up to keepCount bars (default 600) for smooth TradingView-style pan/zoom
+  const startIdx = Math.max(0, n - Math.max(100, keepCount));
   const series = [];
   for (let i = startIdx; i < n; i++) {
     series.push({

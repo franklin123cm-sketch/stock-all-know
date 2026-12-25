@@ -15,8 +15,8 @@ import {
   showToast
 } from './state.js';
 import { mountAutocomplete } from './autocomplete.js';
+import { mountTradingViewWorkbench } from './kline_tv.js';
 import {
-  renderKlineWorkbenchSvg,
   renderMultiLineSvg,
   renderRadarSvg,
   exportTaskReportPng,
@@ -370,34 +370,8 @@ function renderTab01Overview(p) {
   `;
 }
 
-function renderTab02Kline(p) {
-  const series = p.technical?.series || [];
-  const last = p.technical?.latest || {};
-  return `
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h3 class="card-title">02｜K 線技術工作台（紅漲綠跌・均線／布林／KD／MACD／RSI）</h3>
-          <div class="card-sub">最新讀數（${esc(last.date || p.dataDate)}）：MA5=${fmtNum(last.ma5,2)}｜MA20=${fmtNum(last.ma20,2)}｜MA60=${fmtNum(last.ma60,2)}｜K=${fmtNum(last.k,1)} D=${fmtNum(last.d,1)}｜RSI14=${fmtNum(last.rsi14,1)}｜MACD柱=${fmtNum(last.macdHist,2)}</div>
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="ghost-btn sm kl-ov ${klineUi.overlay === 'ma' ? 'active' : ''}" data-ov="ma">均線 (5/20/60MA)</button>
-          <button type="button" class="ghost-btn sm kl-ov ${klineUi.overlay === 'bb' ? 'active' : ''}" data-ov="bb">布林通道 (20,2)</button>
-          <span style="color:#334155;">|</span>
-          ${[['kd','KD'],['macd','MACD'],['rsi','RSI'],['vol','成交量']].map(([k, lbl]) => `
-            <button type="button" class="ghost-btn sm kl-sub ${klineUi.sub === k ? 'active' : ''}" data-sub="${k}">${lbl}</button>
-          `).join('')}
-          <span style="color:#334155;">|</span>
-          ${[[60,'近60日'],[120,'近半年'],[240,'近1年']].map(([cnt, lbl]) => `
-            <button type="button" class="ghost-btn sm kl-cnt ${klineUi.bars === cnt ? 'active' : ''}" data-cnt="${cnt}">${lbl}</button>
-          `).join('')}
-        </div>
-      </div>
-      <div class="chart-box">
-        ${renderKlineWorkbenchSvg(series, klineUi.sub, klineUi.overlay, klineUi.bars)}
-      </div>
-    </div>
-  `;
+function renderTab02Kline() {
+  return `<div id="tv-kline-mount"></div>`;
 }
 
 function renderTab03Momentum(p) {
@@ -1202,18 +1176,7 @@ function renderTab16News(p) {
 
 function bindTabSpecificEvents(tab, p, container, navigateFn) {
   if (tab === 'kline') {
-    container.querySelectorAll('.kl-ov').forEach(b => b.addEventListener('click', () => {
-      klineUi.overlay = b.getAttribute('data-ov');
-      renderStockAnalysisView(container, navigateFn);
-    }));
-    container.querySelectorAll('.kl-sub').forEach(b => b.addEventListener('click', () => {
-      klineUi.sub = b.getAttribute('data-sub');
-      renderStockAnalysisView(container, navigateFn);
-    }));
-    container.querySelectorAll('.kl-cnt').forEach(b => b.addEventListener('click', () => {
-      klineUi.bars = Number(b.getAttribute('data-cnt'));
-      renderStockAnalysisView(container, navigateFn);
-    }));
+    mountTradingViewWorkbench(document.getElementById('tv-kline-mount'), p);
   }
 
   if (tab === 'pair') {

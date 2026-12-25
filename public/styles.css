@@ -54,7 +54,7 @@ a {
 a:hover { text-decoration: underline; }
 
 .hidden { display: none !important; }
-.mobile-only { display: none; }
+.mobile-only { display: none !important; }
 .desktop-only { display: inline-flex; }
 
 /* App Layout */
@@ -1057,7 +1057,7 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
 }
 
 @media (max-width: 860px) {
-  .mobile-only { display: flex; }
+  .mobile-only { display: flex !important; }
   .desktop-only { display: none !important; }
 
   .sidebar {

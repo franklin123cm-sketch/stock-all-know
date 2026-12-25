@@ -2205,7 +2205,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         fsBtn.textContent = isFullscreen ? '✕ 退出全螢幕' : '⛶ 全螢幕';
       }
     }
-    if (rotateBtn) rotateBtn.classList.toggle('hidden', !isFullscreen);
+    if (rotateBtn) rotateBtn.classList.toggle('hidden', !isFullscreen || !isMobileViewport());
     if (!isFullscreen) exitLandscape();
   };
   const toggleFullscreen = () => {

@@ -1135,6 +1135,16 @@ function renderTab14ChipRisk(p) {
 
 function renderTab15AiEval(p) {
   const ai = p.aiEval;
+  const themes = [
+    // 1. 技術面趨勢 — 琥珀橘
+    { accent: '#f59e0b', title: '#fde68a', score: '#fbbf24', border: 'rgba(245,158,11,0.45)', bg: 'linear-gradient(145deg, rgba(245,158,11,0.14), rgba(23,33,58,0.92))' },
+    // 2. 法人與大戶籌碼 — 亮紫
+    { accent: '#a855f7', title: '#e9d5ff', score: '#c084fc', border: 'rgba(168,85,247,0.45)', bg: 'linear-gradient(145deg, rgba(168,85,247,0.14), rgba(23,33,58,0.92))' },
+    // 3. 基本面與財務健康 — 翠綠
+    { accent: '#10b981', title: '#a7f3d0', score: '#34d399', border: 'rgba(16,185,129,0.45)', bg: 'linear-gradient(145deg, rgba(16,185,129,0.14), rgba(23,33,58,0.92))' },
+    // 4. 估值與波動風控 — 玫紅珊瑚
+    { accent: '#f43f5e', title: '#fecdd3', score: '#fb7185', border: 'rgba(244,63,94,0.45)', bg: 'linear-gradient(145deg, rgba(244,63,94,0.14), rgba(23,33,58,0.92))' }
+  ];
   return `
     <div class="card">
       <div class="card-header">
@@ -1146,18 +1156,21 @@ function renderTab15AiEval(p) {
       <div class="honest-banner">
         <strong>透明算法與非建議聲明：</strong>${esc(ai.algorithmNote)}
       </div>
-      <div class="grid-2">
-        ${(ai.breakdown || []).map(b => `
-          <div style="padding:13px 15px;background:var(--bg-card-alt);border:1px solid var(--border);border-radius:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <strong style="font-size:14.5px;color:#7dd3fc;">${esc(b.dimension)}（權重 ${esc(b.weight)}）</strong>
-              <span style="font-family:Consolas,monospace;font-size:17px;font-weight:800;">${b.score} 分</span>
+      <div class="grid-2" style="gap:18px;margin-top:16px;">
+        ${(ai.breakdown || []).map((b, idx) => {
+          const t = themes[idx % themes.length];
+          return `
+            <div style="padding:20px 24px;min-height:175px;background:${t.bg};border:1px solid ${t.border};border-left:6px solid ${t.accent};border-radius:12px;display:flex;flex-direction:column;justify-content:flex-start;box-shadow:0 4px 16px rgba(0,0,0,0.22);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid ${t.border};">
+                <strong style="font-size:19px;font-weight:800;color:${t.title};letter-spacing:0.3px;">${esc(b.dimension)}（權重 ${esc(b.weight)}）</strong>
+                <span style="font-family:Consolas,monospace;font-size:26px;font-weight:900;color:${t.score};white-space:nowrap;">${b.score} <span style="font-size:15px;font-weight:700;">分</span></span>
+              </div>
+              <ul style="margin:0;padding-left:22px;font-size:15.5px;color:#f1f5f9;line-height:1.85;">
+                ${(b.details || []).map(d => `<li style="margin-bottom:5px;">${esc(d)}</li>`).join('')}
+              </ul>
             </div>
-            <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#cbd5e1;line-height:1.65;">
-              ${(b.details || []).map(d => `<li>${esc(d)}</li>`).join('')}
-            </ul>
-          </div>
-        `).join('')}
+          `;
+        }).join('')}
       </div>
     </div>
   `;

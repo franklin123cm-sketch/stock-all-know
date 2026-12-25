@@ -231,7 +231,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   let scaleDragStartY = 0;
   let scaleDragStartBounds = null;
   let panStartX = 0;
+  let panStartY = 0;
   let panStartEnd = 0;
+  let panStartBounds = null;
+  let panVerticalActive = false;
   let panMoved = false;
 
   // Interactive dragging of selected drawing OR its anchor handles!
@@ -246,8 +249,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
 
   const AXIS_W = 68;
   const OUTER_PAD = 12;
-  const MAIN_PAD_T = 32;
-  const MAIN_PAD_B = 12;
+  const MAIN_PAD_T = 48;
+  const MAIN_PAD_B = 14;
   const SUB_PAD_T = 28;
   const SUB_PAD_B = 22;
 
@@ -1114,8 +1117,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         const lastC = series[series.length - 1]?.close || 100;
         minP = lastC * 0.85; maxP = lastC * 1.15;
       }
-      const padP = (maxP - minP) * 0.08 || 1;
-      lastRawBounds = { minP: Math.max(0.01, minP - padP), maxP: maxP + padP };
+      const span = Math.max(1e-4, maxP - minP);
+      const padTop = span * 0.16 || 1;
+      const padBot = span * 0.1 || 1;
+      lastRawBounds = { minP: Math.max(0.01, minP - padBot), maxP: maxP + padTop };
     } else {
       lastRawBounds = manualPriceBounds;
     }
@@ -1495,9 +1500,21 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
 
     if (isPanning && activeTool === 'cursor') {
       const dx = x - panStartX;
-      if (Math.abs(dx) > 4) panMoved = true;
+      const dy = y - panStartY;
+      if (Math.hypot(dx, dy) > 4) panMoved = true;
       const step = (chartW - getPadL() - getPadR()) / Math.max(1, rng.len);
       viewEnd = Math.max(rng.len, Math.min(getMaxEnd(), panStartEnd - Math.round(dx / Math.max(1, step))));
+      if (panStartBounds && (panVerticalActive || Math.abs(dy) > 10)) {
+        panVerticalActive = true;
+        const plotH = Math.max(1, mainH - MAIN_PAD_T - MAIN_PAD_B);
+        const span = Math.max(1e-4, panStartBounds.maxP - panStartBounds.minP);
+        const dir = invertScale ? -1 : 1;
+        const deltaP = dir * (dy / plotH) * span;
+        autoScale = false;
+        const nextMin = Math.max(0.01, panStartBounds.minP + deltaP);
+        manualPriceBounds = { minP: nextMin, maxP: Math.max(nextMin + 0.01, panStartBounds.maxP + deltaP) };
+        syncScaleMenuChecks();
+      }
     } else if (isBrushing && (activeTool === 'brush' || activeTool === 'highlighter')) {
       draftPts.push(pixelToDataPoint(x, y, rng));
     }
@@ -1553,7 +1570,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
           return;
         }
       }
-      isPanning = true; panStartX = x; panStartEnd = viewEnd;
+      isPanning = true; panStartX = x; panStartY = y; panStartEnd = viewEnd;
+      panStartBounds = { ...lastRawBounds }; panVerticalActive = false;
       return;
     }
 
@@ -1722,7 +1740,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
 
     if (isOnPriceAxis(x)) {
       // On touch/mobile devices, ignore single-finger drag on the right price axis so thumbs never accidentally distort K-bar scale!
-      isPanning = true; panStartX = x; panStartEnd = viewEnd;
+      isPanning = true; panStartX = x; panStartY = y; panStartEnd = viewEnd;
+      panStartBounds = { ...lastRawBounds }; panVerticalActive = false;
       return;
     }
 
@@ -1771,7 +1790,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
           return;
         }
       }
-      isPanning = true; panStartX = x; panStartEnd = viewEnd;
+      isPanning = true; panStartX = x; panStartY = y; panStartEnd = viewEnd;
+      panStartBounds = { ...lastRawBounds }; panVerticalActive = false;
       return;
     }
 
@@ -1839,6 +1859,18 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       const barStep = plotW / Math.max(1, rng.len);
       const deltaBars = Math.round((panStartX - x) / barStep);
       viewEnd = Math.max(rng.len, Math.min(getMaxEnd(), panStartEnd + deltaBars));
+      const dy = y - panStartY;
+      if (panStartBounds && (panVerticalActive || Math.abs(dy) > 10)) {
+        panVerticalActive = true;
+        const plotH = Math.max(1, mainH - MAIN_PAD_T - MAIN_PAD_B);
+        const span = Math.max(1e-4, panStartBounds.maxP - panStartBounds.minP);
+        const dir = invertScale ? -1 : 1;
+        const deltaP = dir * (dy / plotH) * span;
+        autoScale = false;
+        const nextMin = Math.max(0.01, panStartBounds.minP + deltaP);
+        manualPriceBounds = { minP: nextMin, maxP: Math.max(nextMin + 0.01, panStartBounds.maxP + deltaP) };
+        syncScaleMenuChecks();
+      }
       renderAll();
       return;
     }

@@ -253,12 +253,12 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   // Inline text editor state
   let activeEditorInfo = null; // { mode: 'create'|'edit', type, pt, idx }
 
-  const AXIS_W = 68;
+  const AXIS_W = 74;
   const OUTER_PAD = 12;
-  const MAIN_PAD_T = 48;
-  let MAIN_PAD_B = showSubPane ? 14 : 24;
+  const MAIN_PAD_T = 40;
+  let MAIN_PAD_B = showSubPane ? 14 : 26;
   const SUB_PAD_T = 28;
-  const SUB_PAD_B = 22;
+  const SUB_PAD_B = 26;
 
   let chartW = 800;
   let mainH = 350;
@@ -324,6 +324,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
           <button type="button" class="ghost-btn sm tv-mobile-only-btn" id="tv-mobile-tools-btn" title="展開／收合畫線工具">✎ 畫線</button>
           <button type="button" class="ghost-btn sm" id="tv-undo-top">↶ 復原</button>
           <button type="button" class="ghost-btn sm" id="tv-redo-top">↷ 重做</button>
+          <button type="button" class="btn sm tv-sub-add-btn ${showSubPane ? 'hidden' : ''}" id="tv-add-sub-btn" title="新增下方副圖指標（KD / MACD / RSI / 成交量）">＋ 副圖指標</button>
           <button type="button" class="ghost-btn sm" id="tv-reset-btn" title="重設價格座標 (Alt+R)">重設視角</button>
           <button type="button" class="ghost-btn sm hidden" id="tv-rotate-btn" title="切換橫向全螢幕檢視">↻ 橫向</button>
           <button type="button" class="btn sm" id="tv-fs-btn">⛶ 全螢幕</button>
@@ -383,7 +384,6 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
               <button type="button" class="tv-ind-chip ${indFlags.ma20 ? 'on' : ''}" data-ind="ma20" style="--chip-c:#fbbf24;">MA20</button>
               <button type="button" class="tv-ind-chip ${indFlags.ma60 ? 'on' : ''}" data-ind="ma60" style="--chip-c:#c084fc;">MA60</button>
               <button type="button" class="tv-ind-chip ${indFlags.bb ? 'on' : ''}" data-ind="bb" style="--chip-c:#a78bfa;">布林</button>
-              <button type="button" id="tv-add-sub-btn" class="tv-sub-add-btn ${showSubPane ? 'hidden' : ''}" title="重新新增副圖指標窗格">＋ 副圖</button>
               <span id="tv-main-ind-vals" class="tv-ind-vals"></span>
             </div>
 
@@ -537,7 +537,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }
 
   function layoutSizes() {
-    MAIN_PAD_B = showSubPane ? 14 : 24;
+    MAIN_PAD_B = showSubPane ? 14 : 26;
     const colH = Math.floor(chartCol.clientHeight || 0);
     let totalH;
     if (isFullscreen && colH > 120) {
@@ -1138,15 +1138,15 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         minP = lastC * 0.85; maxP = lastC * 1.15;
       }
       const span = Math.max(1e-4, maxP - minP);
-      const padTop = span * 0.16 || 1;
-      const padBot = span * 0.1 || 1;
+      const padTop = span * (showSubPane ? 0.12 : 0.07) || 1;
+      const padBot = span * (showSubPane ? 0.07 : 0.05) || 1;
       lastRawBounds = { minP: Math.max(0.01, minP - padBot), maxP: maxP + padTop };
     } else {
       lastRawBounds = manualPriceBounds;
     }
 
     ctx.strokeStyle = 'rgba(30,41,59,0.7)'; ctx.lineWidth = 1;
-    ctx.fillStyle = '#94a3b8'; ctx.font = '11px Consolas, monospace';
+    ctx.fillStyle = '#f1f5f9'; ctx.font = 'bold 12.5px Consolas, monospace';
     for (let t = 0; t <= 4; t++) {
       const y = MAIN_PAD_T + ((mainH - MAIN_PAD_T - MAIN_PAD_B) * t) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(chartW - padR, y); ctx.stroke();
@@ -1222,30 +1222,61 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     ctx.strokeStyle = '#23304f';
     ctx.beginPath(); ctx.moveTo(sepX, 0); ctx.lineTo(sepX, mainH); ctx.stroke();
 
-    // ---- Sub Indicator Canvas ----
-    // If sub-chart is hidden, draw the date axis cleanly along the bottom of the main K-line chart!
-    if (!showSubPane) {
-      ctx.fillStyle = '#94a3b8'; ctx.font = '10.5px Consolas, monospace';
-      const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 120)));
-      for (let t = 0; t < labelCount; t++) {
-        const idx = Math.min(rng.end - 1, rng.start + Math.round((t / Math.max(1, labelCount - 1)) * (rng.len - 1)));
-        const x = xForIdx(idx, rng);
-        const rawDt = formatFutureDate(idx);
-        const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
-        ctx.textAlign = t === 0 ? 'left' : (t === labelCount - 1 ? 'right' : 'center');
-        ctx.fillText(dtTxt, x, mainH - 6);
+    const drawDateAxis = (targetCtx, targetH) => {
+      targetCtx.save();
+      targetCtx.fillStyle = '#e2e8f0';
+      targetCtx.font = 'bold 12.5px Consolas, "Microsoft JhengHei", sans-serif';
+      targetCtx.textAlign = 'center';
+      const minGap = tf.endsWith('m') ? 96 : 64;
+      let lastDrawnX = -9999;
+
+      if (tf.endsWith('m')) {
+        const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 120)));
+        for (let t = 0; t < labelCount; t++) {
+          const idx = Math.min(rng.end - 1, rng.start + Math.round((t / Math.max(1, labelCount - 1)) * (rng.len - 1)));
+          const x = xForIdx(idx, rng);
+          const dtTxt = formatFutureDate(idx).slice(5);
+          targetCtx.textAlign = t === 0 ? 'left' : (t === labelCount - 1 ? 'right' : 'center');
+          targetCtx.fillText(dtTxt, x, targetH - 7);
+        }
+      } else {
+        let prevYm = '';
+        for (let idx = rng.start; idx < rng.end; idx++) {
+          const rawDt = formatFutureDate(idx);
+          const ym = String(rawDt).slice(0, 7);
+          if (!ym || ym === prevYm) continue;
+          prevYm = ym;
+          const x = xForIdx(idx, rng);
+          if (x < padL + 18 || x > chartW - padR - 18) continue;
+          if (x - lastDrawnX < minGap) continue;
+          const [yr, moStr] = ym.split('-');
+          const mo = Number(moStr);
+          if (!Number.isFinite(mo)) continue;
+          const label = mo === 1 ? `${yr}` : `${mo}月`;
+          targetCtx.fillStyle = mo === 1 ? '#ffffff' : '#e2e8f0';
+          targetCtx.fillText(label, x, targetH - 7);
+          lastDrawnX = x;
+        }
       }
-      ctx.textAlign = 'left';
+      targetCtx.textAlign = 'left';
       if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
         const hx = xForIdx(hoverIdx, rng);
         const rawDt = formatFutureDate(hoverIdx);
         const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
-        const tw = ctx.measureText(dtTxt).width + 12;
+        targetCtx.font = 'bold 12px Consolas, monospace';
+        const tw = targetCtx.measureText(dtTxt).width + 12;
         const bx = Math.max(padL, Math.min(chartW - padR - tw, hx - tw / 2));
-        ctx.fillStyle = '#38bdf8'; ctx.fillRect(bx, mainH - 19, tw, 17);
-        ctx.fillStyle = '#090e1a'; ctx.font = 'bold 10.5px Consolas, monospace';
-        ctx.fillText(dtTxt, bx + 6, mainH - 7);
+        targetCtx.fillStyle = '#38bdf8'; targetCtx.fillRect(bx, targetH - 22, tw, 19);
+        targetCtx.fillStyle = '#090e1a';
+        targetCtx.fillText(dtTxt, bx + 6, targetH - 8);
       }
+      targetCtx.restore();
+    };
+
+    // ---- Sub Indicator Canvas ----
+    // If sub-chart is hidden, draw the month date axis cleanly along the bottom of the main K-line chart!
+    if (!showSubPane) {
+      drawDateAxis(ctx, mainH);
       return;
     }
 
@@ -1256,12 +1287,12 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     if (subType === 'kd' || subType === 'rsi') {
       const ySub = (v) => SUB_PAD_T + sPlotH - (Math.max(0, Math.min(100, v)) / 100) * sPlotH;
       const levels = subType === 'kd' ? [20, 50, 80] : [30, 50, 70];
-      sctx.font = '10.5px Consolas, monospace';
+      sctx.font = 'bold 12px Consolas, monospace';
       for (const lv of levels) {
         const y = ySub(lv);
         sctx.strokeStyle = '#334155'; sctx.setLineDash([3, 3]);
         sctx.beginPath(); sctx.moveTo(padL, y); sctx.lineTo(chartW - padR, y); sctx.stroke();
-        sctx.setLineDash([]); sctx.fillStyle = '#94a3b8'; sctx.fillText(String(lv), axX + 8, y + 4);
+        sctx.setLineDash([]); sctx.fillStyle = '#f1f5f9'; sctx.fillText(String(lv), axX + 8, y + 4);
       }
       const drawSubLine = (key, color) => {
         sctx.strokeStyle = color; sctx.lineWidth = 1.7; sctx.beginPath(); let st = false;
@@ -1299,7 +1330,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         sctx.stroke();
       };
       drawSubLine('dif', '#38bdf8'); drawSubLine('dea', '#fbbf24');
-      sctx.fillStyle = '#94a3b8'; sctx.font = '10.5px Consolas, monospace';
+      sctx.fillStyle = '#f1f5f9'; sctx.font = 'bold 12px Consolas, monospace';
       sctx.fillText(maxAbs.toFixed(1), axX + 6, SUB_PAD_T + 8);
       sctx.fillText((-maxAbs).toFixed(1), axX + 6, SUB_PAD_T + sPlotH);
     } else {
@@ -1312,34 +1343,15 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         sctx.fillStyle = b.close >= b.open ? 'rgba(251,113,133,0.78)' : 'rgba(52,211,153,0.78)';
         sctx.fillRect(xc - candleW / 2, yv, candleW, SUB_PAD_T + sPlotH - yv);
       }
-      sctx.fillStyle = '#94a3b8'; sctx.font = '10.5px Consolas, monospace';
+      sctx.fillStyle = '#f1f5f9'; sctx.font = 'bold 12px Consolas, monospace';
       sctx.fillText(fmtInt(maxV), axX + 6, SUB_PAD_T + 10);
     }
 
-    sctx.fillStyle = '#94a3b8'; sctx.font = '10.5px Consolas, monospace';
-    const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 120)));
-    for (let t = 0; t < labelCount; t++) {
-      const idx = Math.min(rng.end - 1, rng.start + Math.round((t / Math.max(1, labelCount - 1)) * (rng.len - 1)));
-      const x = xForIdx(idx, rng);
-      const rawDt = formatFutureDate(idx);
-      const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
-      sctx.textAlign = t === 0 ? 'left' : (t === labelCount - 1 ? 'right' : 'center');
-      sctx.fillText(dtTxt, x, subH - 6);
-    }
-    sctx.textAlign = 'left';
-
+    drawDateAxis(sctx, subH);
     if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
       const hx = xForIdx(hoverIdx, rng);
       sctx.save(); sctx.strokeStyle = 'rgba(226,232,240,0.18)'; sctx.setLineDash([4, 4]);
       sctx.beginPath(); sctx.moveTo(hx, 0); sctx.lineTo(hx, subH - SUB_PAD_B); sctx.stroke();
-      sctx.setLineDash([]);
-      const rawDt = formatFutureDate(hoverIdx);
-      const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
-      const tw = sctx.measureText(dtTxt).width + 12;
-      const bx = Math.max(padL, Math.min(chartW - padR - tw, hx - tw / 2));
-      sctx.fillStyle = '#38bdf8'; sctx.fillRect(bx, subH - 19, tw, 17);
-      sctx.fillStyle = '#090e1a'; sctx.font = 'bold 10.5px Consolas, monospace';
-      sctx.fillText(dtTxt, bx + 6, subH - 7);
       sctx.restore();
     }
 
@@ -2110,6 +2122,9 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     subPane.classList.toggle('hidden', !showSubPane);
     splitter.classList.toggle('hidden', !showSubPane);
     root.querySelector('#tv-add-sub-btn')?.classList.toggle('hidden', showSubPane);
+    autoScale = true;
+    manualPriceBounds = null;
+    syncScaleMenuChecks();
     layoutSizes();
     renderAll();
   };

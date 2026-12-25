@@ -125,10 +125,10 @@ export function setCompareList(codes) {
   updateGlobalBadges();
 }
 
-export function saveUserPortfolio(items) {
+export function saveUserPortfolio(items, silent = false) {
   AppState.savedPortfolio = items;
   localStorage.setItem(STORAGE_KEYS.PORTFOLIO, JSON.stringify(items));
-  showToast('投資組合已儲存於本機瀏覽器（重開仍在）');
+  if (!silent) showToast('投資組合已儲存於本機瀏覽器（重開仍在）');
 }
 
 export function clearUserPortfolio() {

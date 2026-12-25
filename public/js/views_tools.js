@@ -557,6 +557,7 @@ export async function renderPortfolioXrayView(container, navigateFn) {
       const avgCost = document.getElementById('pf-cost-input')?.value || '';
       portfolioWorkingItems.push({ code: sec.code, mode: addInputMode, value: val, avgCost });
       isViewingSamplePortfolio = false;
+      saveUserPortfolio(JSON.parse(JSON.stringify(portfolioWorkingItems)), true);
       renderPortfolioXrayView(container, navigateFn);
     }
   });
@@ -566,6 +567,8 @@ export async function renderPortfolioXrayView(container, navigateFn) {
       const idx = Number(inp.getAttribute('data-idx'));
       if (portfolioWorkingItems[idx]) {
         portfolioWorkingItems[idx].value = Math.max(0.001, Number(inp.value) || 0);
+        isViewingSamplePortfolio = false;
+        saveUserPortfolio(JSON.parse(JSON.stringify(portfolioWorkingItems)), true);
         renderPortfolioXrayView(container, navigateFn);
       }
     });
@@ -576,6 +579,8 @@ export async function renderPortfolioXrayView(container, navigateFn) {
       const idx = Number(inp.getAttribute('data-idx'));
       if (portfolioWorkingItems[idx]) {
         portfolioWorkingItems[idx].avgCost = inp.value;
+        isViewingSamplePortfolio = false;
+        saveUserPortfolio(JSON.parse(JSON.stringify(portfolioWorkingItems)), true);
         renderPortfolioXrayView(container, navigateFn);
       }
     });
@@ -586,6 +591,7 @@ export async function renderPortfolioXrayView(container, navigateFn) {
       const idx = Number(btn.getAttribute('data-idx'));
       portfolioWorkingItems.splice(idx, 1);
       isViewingSamplePortfolio = false;
+      saveUserPortfolio(JSON.parse(JSON.stringify(portfolioWorkingItems)), true);
       renderPortfolioXrayView(container, navigateFn);
     });
   });
@@ -613,6 +619,7 @@ export async function renderPortfolioXrayView(container, navigateFn) {
       }
     }
     isViewingSamplePortfolio = false;
+    if (added > 0) saveUserPortfolio(JSON.parse(JSON.stringify(portfolioWorkingItems)), true);
     showToast(added > 0 ? `已從自選股匯入 ${added} 檔標的（預設每檔 10 萬元可自由調整）` : '自選股標的皆已在目前組合中');
     renderPortfolioXrayView(container, navigateFn);
   });

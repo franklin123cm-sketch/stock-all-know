@@ -1684,3 +1684,71 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   border-color: var(--primary);
   color: #fff;
 }
+
+/* Floating Selected Drawing Toolbar, Inline Text Box & Bottom-Right Gear Menu */
+.tv-float-props {
+  position: absolute;
+  top: 6px;
+  right: 78px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+.tv-fp-btn, .tv-fp-sel {
+  border: 1px solid #334155;
+  background: #0b1120;
+  color: #f1f5f9;
+  border-radius: 5px;
+  height: 26px;
+  padding: 0 7px;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tv-fp-btn:hover, .tv-fp-btn.active {
+  border-color: var(--primary);
+  background: rgba(56, 189, 248, 0.22);
+}
+
+.tv-inline-editor {
+  position: absolute;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 2px solid #38bdf8;
+  border-radius: 8px;
+  padding: 5px 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
+}
+.tv-inline-input {
+  width: 190px;
+  background: #fde047;
+  color: #0f172a;
+  font-weight: 800;
+  font-size: 15px;
+  border: none;
+  outline: none;
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+
+.tv-gear-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.tv-scale-menu-up {
+  bottom: calc(100% + 8px) !important;
+  right: 0 !important;
+  left: auto !important;
+  top: auto !important;
+}

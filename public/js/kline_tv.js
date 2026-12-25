@@ -198,7 +198,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   let activeColor = DRAW_COLORS_20[0];
   let openFlyoutId = null;
   let colorPaletteOpen = false;
-  let isFullscreen = Boolean(opts.startFullscreen);
+  const isMobileViewport = () => window.innerWidth <= 768;
+  let isFullscreen = Boolean(opts.startFullscreen || (opts.autoMobileFullscreen && isMobileViewport()));
   let isLandscapeSim = false;
   let toolsOpenMobile = false;
   let mainRatio = loadMainRatio();
@@ -1711,7 +1712,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     hoverY = y;
 
     if (isOnPriceAxis(x)) {
-      isScalingY = true; scaleDragStartY = y; scaleDragStartBounds = { ...lastRawBounds };
+      // On touch/mobile devices, ignore single-finger drag on the right price axis so thumbs never accidentally distort K-bar scale!
+      isPanning = true; panStartX = x; panStartEnd = viewEnd;
       return;
     }
 
@@ -2057,14 +2059,33 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   };
   rotateBtn?.addEventListener('click', toggleLandscape);
 
+  const setBodyScrollLock = (locked) => {
+    document.body.style.overflow = locked ? 'hidden' : '';
+    document.documentElement.style.overflow = locked ? 'hidden' : '';
+    document.documentElement.style.overscrollBehavior = locked ? 'none' : '';
+  };
+
   const applyFullscreenUi = () => {
     root.classList.toggle('tv-fullscreen', isFullscreen);
-    document.body.style.overflow = isFullscreen ? 'hidden' : '';
-    if (fsBtn) fsBtn.textContent = isFullscreen ? '✕ 退出全螢幕' : '⛶ 全螢幕';
+    setBodyScrollLock(isFullscreen);
+    if (fsBtn) {
+      if (isFullscreen && isMobileViewport() && typeof opts.onExitMobile === 'function') {
+        fsBtn.textContent = '← 返回';
+      } else {
+        fsBtn.textContent = isFullscreen ? '✕ 退出全螢幕' : '⛶ 全螢幕';
+      }
+    }
     if (rotateBtn) rotateBtn.classList.toggle('hidden', !isFullscreen);
     if (!isFullscreen) exitLandscape();
   };
   const toggleFullscreen = () => {
+    if (isFullscreen && isMobileViewport() && typeof opts.onExitMobile === 'function') {
+      exitLandscape();
+      if (document.fullscreenElement) { try { document.exitFullscreen?.(); } catch {} }
+      setBodyScrollLock(false);
+      opts.onExitMobile();
+      return;
+    }
     isFullscreen = !isFullscreen;
     if (!isFullscreen && document.fullscreenElement) {
       try { document.exitFullscreen?.(); } catch {}

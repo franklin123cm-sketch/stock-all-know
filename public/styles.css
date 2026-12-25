@@ -1936,24 +1936,53 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
     margin-right: 6px !important;
     text-align: left !important;
   }
-  /* Mobile: compact bottom-sheet price scale / percentage menu (never overflows!) */
+  /* Mobile: lock workbench so outer page never bounces or scrolls sideways */
+  .tv-workbench.tv-fullscreen {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
+    border-radius: 0 !important;
+    z-index: 9000 !important;
+  }
+  /* Mobile: compact 2-column pill grid for price scale / percentage menu (~130px tall, never covers half the screen!) */
   .tv-scale-menu.tv-scale-menu-up {
     position: fixed !important;
-    left: 10px !important;
-    right: 10px !important;
-    bottom: 10px !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: 46px !important;
     top: auto !important;
     min-width: 0 !important;
-    max-width: calc(100vw - 20px) !important;
-    max-height: 62vh !important;
-    overflow-y: auto !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: none !important;
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 4px !important;
     padding: 6px !important;
     z-index: 10050 !important;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85) !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85) !important;
+  }
+  .tv-scale-menu.tv-scale-menu-up.hidden {
+    display: none !important;
+  }
+  .tv-scale-menu .tv-sm-sep,
+  .tv-scale-menu .tv-sm-item kbd {
+    display: none !important;
   }
   .tv-sm-item {
     padding: 6px 8px;
-    font-size: 12.5px;
+    font-size: 12px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(30, 41, 59, 0.72);
+    justify-content: center;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .tv-sm-chk {
+    width: auto;
+    margin-right: 2px;
   }
 }
 
@@ -1994,9 +2023,18 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   right: 8px !important;
   bottom: 42px !important;
   top: auto !important;
-  width: min(230px, 60vh) !important;
+  width: min(300px, 75vh) !important;
   min-width: 0 !important;
-  max-height: calc(100vw - 56px) !important;
-  overflow-y: auto !important;
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 4px !important;
+  padding: 6px !important;
   z-index: 10050 !important;
+}
+.tv-workbench.tv-landscape-sim .tv-scale-menu.tv-scale-menu-up.hidden {
+  display: none !important;
+}
+.tv-workbench.tv-landscape-sim .tv-scale-menu .tv-sm-sep,
+.tv-workbench.tv-landscape-sim .tv-scale-menu .tv-sm-item kbd {
+  display: none !important;
 }

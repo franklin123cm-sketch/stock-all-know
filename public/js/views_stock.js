@@ -15,7 +15,7 @@ import {
   showToast
 } from './state.js';
 import { mountAutocomplete } from './autocomplete.js';
-import { mountTradingViewWorkbench } from './kline_tv.js?v=20261225e';
+import { mountTradingViewWorkbench } from './kline_tv.js?v=20261225g';
 import {
   renderMultiLineSvg,
   renderRadarSvg,
@@ -1179,15 +1179,25 @@ function bindTabSpecificEvents(tab, p, container, navigateFn) {
   if (tab === 'kline') {
     mountTradingViewWorkbench(document.getElementById('tv-kline-mount'), p, {
       startFullscreen: tvKeepFullscreen,
+      autoMobileFullscreen: true,
       onFullscreenChange: (fs) => { tvKeepFullscreen = Boolean(fs); },
+      onExitMobile: () => {
+        tvKeepFullscreen = false;
+        document.body.style.overflow = '';
+        document.documentElement.style.overflow = '';
+        document.documentElement.style.overscrollBehavior = '';
+        navigateFn('stock', { code: p.security.code, tab: 'overview' });
+      },
       onSwitchSymbol: (newCode, keepFs) => {
         tvKeepFullscreen = Boolean(keepFs);
         navigateFn('stock', { code: newCode, tab: 'kline' });
       }
     });
-  } else if (tvKeepFullscreen) {
-    tvKeepFullscreen = false;
+  } else {
+    if (tvKeepFullscreen) tvKeepFullscreen = false;
     document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+    document.documentElement.style.overscrollBehavior = '';
   }
 
   if (tab === 'pair') {

@@ -215,9 +215,9 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   let lockDrawings = false;
   let manualPriceBounds = null;
 
-  // Viewport & interaction states
+  // Viewport & interaction states (start with 6 empty future slots on the right like TradingView!)
   let visibleCount = Math.min(90, Math.max(20, series.length));
-  let viewEnd = series.length;
+  let viewEnd = series.length + 6;
   let hoverIdx = null;
   let hoverY = null;
   let hoverPane = 'main';
@@ -909,7 +909,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   }
 
   function renderCandlePopup() {
-    if (pinnedIdx == null || !series[pinnedIdx]) {
+    if (pinnedIdx == null || pinnedIdx >= series.length || !series[pinnedIdx]) {
       candleCard.classList.add('hidden');
       return;
     }
@@ -917,10 +917,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const cls = st.diff >= 0 ? 'up' : 'down';
     const sign = st.diff >= 0 ? '+' : '';
     candleCard.innerHTML = `
-      <div class="tv-cc-head">
-        <strong>${esc(st.date)}</strong>
-        <button type="button" id="tv-cc-close" class="tv-cc-close" title="關閉">✕</button>
-      </div>
+      <div class="tv-cc-head"><strong>${esc(st.date)}</strong></div>
       <div class="tv-cc-grid">
         <span>開盤</span><strong>${formatPrice(st.open)}</strong>
         <span>最高</span><strong class="up">${formatPrice(st.high)}</strong>
@@ -928,16 +925,11 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         <span>收盤</span><strong class="${cls}">${formatPrice(st.close)}</strong>
         <span>漲跌</span><strong class="${cls}">${sign}${st.diff.toFixed(2)}</strong>
         <span>漲跌幅</span><strong class="${cls}">${sign}${st.diffPct.toFixed(2)}%</strong>
-        <span>當日振幅</span><strong style="color:#fbbf24;">${st.ampPct.toFixed(2)}%</strong>
-        <span>成交量</span><strong>${fmtInt(st.volumeLots)} 張</strong>
-        <span>MA5 / 20 / 60</span><strong>${formatPrice(st.ma5)} / ${formatPrice(st.ma20)} / ${formatPrice(st.ma60)}</strong>
-        <span>KD / RSI14</span><strong>${fmtNum(st.k, 1, '—')}・${fmtNum(st.d, 1, '—')} / ${fmtNum(st.rsi14, 1, '—')}</strong>
+        <span>振幅</span><strong style="color:#fbbf24;">${st.ampPct.toFixed(2)}%</strong>
+        <span>量</span><strong>${fmtInt(st.volumeLots)} 張</strong>
       </div>
     `;
     candleCard.classList.remove('hidden');
-    candleCard.querySelector('#tv-cc-close')?.addEventListener('click', (e) => {
-      e.stopPropagation(); pinnedIdx = null; candleCard.classList.add('hidden'); renderAll();
-    });
   }
 
   function renderAll() {
@@ -1235,7 +1227,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   function resetScaleAndView() {
     autoScale = true; manualPriceBounds = null; scaleMode = 'normal'; invertScale = false;
     visibleCount = Math.min(90, Math.max(20, series.length));
-    viewEnd = series.length; pinnedIdx = null; selectedDrawingIdx = null;
+    viewEnd = series.length + 6; pinnedIdx = null; selectedDrawingIdx = null;
     candleCard.classList.add('hidden');
     syncScaleMenuChecks(); renderAll();
   }
@@ -1273,7 +1265,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     }
     autoScale = true; manualPriceBounds = null;
     visibleCount = Math.min(90, Math.max(20, series.length));
-    viewEnd = series.length;
+    viewEnd = series.length + 6;
     layoutSizes(); renderAll();
   }
 
@@ -1289,7 +1281,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     }
     const idx = series.findIndex(b => String(b.date).slice(0, 10) >= targetStartStr);
     visibleCount = Math.max(15, idx >= 0 ? series.length - idx : series.length);
-    viewEnd = series.length;
+    viewEnd = series.length + 6;
     autoScale = true; manualPriceBounds = null;
     renderAll();
   }
@@ -1382,7 +1374,17 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     renderAll();
   });
 
-  const handleLeave = () => { hoverIdx = null; hoverY = null; isPanning = false; isScalingY = false; renderAll(); };
+  const handleLeave = () => {
+    hoverIdx = null;
+    hoverY = null;
+    isPanning = false;
+    isScalingY = false;
+    if (pinnedIdx != null) {
+      pinnedIdx = null;
+      candleCard.classList.add('hidden');
+    }
+    renderAll();
+  };
   mainCanvas.addEventListener('mouseleave', handleLeave);
   subCanvas.addEventListener('mouseleave', handleLeave);
 
@@ -1453,7 +1455,16 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       return;
     }
     selectedDrawingIdx = null;
-    pinnedIdx = idxForX(x, rng);
+    const clickedIdx = idxForX(x, rng);
+    if (clickedIdx >= series.length) {
+      // Clicked empty future space -> auto-dismiss candle card
+      pinnedIdx = null;
+      candleCard.classList.add('hidden');
+      renderAll();
+      return;
+    }
+    // Toggle off if clicking the same candle or moving to another
+    pinnedIdx = (pinnedIdx === clickedIdx) ? null : clickedIdx;
     renderCandlePopup();
     renderAll();
   });

@@ -97,7 +97,7 @@ export async function renderStockAnalysisView(container, navigateFn) {
 
   // Persistent Stock Header (with constant Data Date + 18:30 update notice + Below 60MA Tag + ETF Detail jump!)
   const stockHeaderHtml = `
-    <div class="card" style="padding:13px 16px;">
+    <div class="card stock-header-card" style="padding:14px 16px;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">

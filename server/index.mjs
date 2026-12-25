@@ -321,26 +321,32 @@ function runAdvisorEducationSim(body) {
   const riskProfile = ['conservative', 'moderate', 'growth', 'aggressive'].includes(body.riskProfile) ? body.riskProfile : 'moderate';
   const targetMonthlyCashflow = Math.max(5000, Number(body.targetMonthlyCashflow) || 50000);
 
-  // Transparent rule-based allocation: Core Broad Market Equity + Satellite Thematic/Dividend Equity + Bonds + Emergency Cash = 100%
-  // Base equity cap decreases gently with age: baseEquity = clamp(110 - age, 25, 85), adjusted by risk profile
-  const riskAdjMap = { conservative: -20, moderate: 0, growth: +10, aggressive: +18 };
-  const cashMap = { conservative: 15, moderate: 10, growth: 5, aggressive: 5 };
+  // Distinct 4-tier risk profile allocation rules (each strictly sums to 100%, with sharp progressive steps and 0% bonds for 積極型!)
+  const PROFILE_TABLE = {
+    conservative: { label: '保守型', core: 25, satellite: 5, bond: 50, cash: 20, note: '以債券與高比例預備金為主，嚴控波動回撤' },
+    moderate:     { label: '穩健型', core: 45, satellite: 15, bond: 30, cash: 10, note: '股六債三現金一，兼顧成長與防禦緩衝' },
+    growth:       { label: '成長型', core: 50, satellite: 30, bond: 15, cash: 5,  note: '提高股票與衛星成長部位，大幅降低債券比重' },
+    aggressive:   { label: '積極型', core: 45, satellite: 50, bond: 0,  cash: 5,  note: '不配置債券，重押衛星主題與核心成長部位' }
+  };
 
-  const cashPct = cashMap[riskProfile];
-  let totalEquityPct = Math.round(Math.max(20, Math.min(90 - cashPct, (105 - age) + riskAdjMap[riskProfile])));
-  const bondPct = 100 - totalEquityPct - cashPct;
-
-  // Split totalEquity into Core (70% of equity) and Satellite (30% of equity)
-  const corePct = Math.round(totalEquityPct * 0.7);
-  const satellitePct = totalEquityPct - corePct;
+  const chosen = PROFILE_TABLE[riskProfile];
+  const corePct = chosen.core;
+  const satellitePct = chosen.satellite;
+  const bondPct = chosen.bond;
+  const cashPct = chosen.cash;
   // Exact 100% check: corePct + satellitePct + bondPct + cashPct === 100!
 
   const yearsToRetire = retireAge - age;
-  // Expected nominal long-term educational return assumption weighted by asset class (transparently disclosed, NOT guaranteed!)
-  // Assumed long-term educational rates: Core Equity 7.5%, Satellite 7.0%, Bonds 3.8%, Cash 1.5%
-  const expectedAnnualRet = (corePct * 7.5 + satellitePct * 7.0 + bondPct * 3.8 + cashPct * 1.5) / 100;
-  const conservativeAnnualRet = Math.max(1.5, expectedAnnualRet - 2.0);
-  const optimisticAnnualRet = expectedAnnualRet + 1.8;
+
+  // Five-stage annual return assumption scenarios: 悲觀 4.00% → 超乎預期 15.00% (equal +2.75% step per stage)
+  const SCENARIO_RATES = {
+    pessimistic: { label: '悲觀情境', rate: 4.00 },
+    conservative: { label: '保守情境', rate: 6.75 },
+    base: { label: '基準情境', rate: 9.50 },
+    optimistic: { label: '樂觀情境', rate: 12.25 },
+    outperform: { label: '超乎預期', rate: 15.00 }
+  };
+  const expectedAnnualRet = SCENARIO_RATES.base.rate;
 
   // Sustainable retirement cashflow yield / withdrawal rate assumption: 4.5% p.a. (education rule of thumb)
   const safeYieldRate = 0.045;
@@ -364,9 +370,11 @@ function runAdvisorEducationSim(body) {
     };
   };
 
-  const baseCase = projectCorpus(expectedAnnualRet);
-  const conservativeCase = projectCorpus(conservativeAnnualRet);
-  const optimisticCase = projectCorpus(optimisticAnnualRet);
+  const pessimisticCase = projectCorpus(SCENARIO_RATES.pessimistic.rate);
+  const conservativeCase = projectCorpus(SCENARIO_RATES.conservative.rate);
+  const baseCase = projectCorpus(SCENARIO_RATES.base.rate);
+  const optimisticCase = projectCorpus(SCENARIO_RATES.optimistic.rate);
+  const outperformCase = projectCorpus(SCENARIO_RATES.outperform.rate);
 
   // Calculate how much additional monthly investment is needed to close shortfall in baseCase
   let extraMonthlyNeeded = 0;
@@ -383,20 +391,23 @@ function runAdvisorEducationSim(body) {
     inputs: { age, retireAge, yearsToRetire, monthlyInvest, currentCapital, riskProfile, targetMonthlyCashflow },
     allocation: [
       { key: 'core', label: '核心市值型資產', pct: corePct, desc: '廣泛分散的大盤市值型或全球核心指數部位，作為長期資產成長基底' },
-      { key: 'satellite', label: '衛星主題／現金流資產', pct: satellitePct, desc: '依需求搭配高股息或特定產業趨勢衛星部位，不超過總權益三成以控管集中風險' },
-      { key: 'bond', label: '債券與固定收益', pct: bondPct, desc: '公債或投資等級債券，用於降低股市大跌時的整體組合波動與回撤' },
+      { key: 'satellite', label: '衛星主題／現金流資產', pct: satellitePct, desc: '依風險屬性配置產業趨勢、成長或高股息衛星部位（積極型提高至 50%）' },
+      { key: 'bond', label: '債券與固定收益', pct: bondPct, desc: bondPct === 0 ? '積極型不配置債券，全數留給權益資產爭取長期彈性（波動亦明顯較高）' : '公債或投資等級債券，用於降低股市大跌時的整體組合波動與回撤' },
       { key: 'cash', label: '緊急預備金與現金', pct: cashPct, desc: '高流動性活存／定存備用金，避免股市低檔時被迫賣股變現' }
     ],
     allocationTotalPct: corePct + satellitePct + bondPct + cashPct,
+    profileComparison: Object.entries(PROFILE_TABLE).map(([key, v]) => ({ key, ...v, equityTotal: v.core + v.satellite })),
     requiredNestEgg,
     safeYieldAssumptionPct: round(safeYieldRate * 100, 1),
     scenarios: {
+      pessimistic: pessimisticCase,
       conservative: conservativeCase,
       base: baseCase,
-      optimistic: optimisticCase
+      optimistic: optimisticCase,
+      outperform: outperformCase
     },
     extraMonthlyNeeded,
-    formulaNote: '配置規則：依「年齡風險遞減法則 (105 − 年齡) ＋ 風險承受度調整值」決定總股票比例（拆分為 70% 核心＋30% 衛星），其餘配置於債券與 5%~15% 緊急現金，四項合計恆為 100%。退休目標資產以「目標年現金流 ÷ 4.5% 參考提領殖利率」試算。'
+    formulaNote: '配置規則：依四級風險承受度拉開明顯落差——保守型(股30/債50/現金20)、穩健型(股60/債30/現金10)、成長型(股80/債15/現金5)、積極型(股95/債0/現金5，其中衛星佔50%)，四項合計恆為 100%。報酬假設採五階段等距試算：悲觀 4.00% → 保守 6.75% → 基準 9.50% → 樂觀 12.25% → 超乎預期 15.00%。退休目標資產以「目標年現金流 ÷ 4.5% 參考提領殖利率」試算。'
   };
 }
 

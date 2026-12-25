@@ -25,8 +25,35 @@ import {
 } from './views_screener.js';
 import { renderStockAnalysisView } from './views_stock.js';
 import { renderManualView } from './views_manual.js';
+import { enableSortableTables } from './table_sort.js';
 
 let globalSearchCtrl = null;
+const navHistoryStack = [];
+let navHistoryIndex = -1;
+
+function makeHistorySnapshot(view, params = {}) {
+  const snap = { view, params: {} };
+  if (view === 'stock') {
+    snap.params.code = String(params.code || AppState.currentStockCode || '2330').toUpperCase();
+    snap.params.tab = params.tab || AppState.currentStockTab || 'overview';
+  } else if (view === 'etf-category') {
+    snap.params.tags = Array.isArray(params.tags) ? [...params.tags] : [...(AppState.currentCategoryTags || [])];
+  } else if (view === 'etf-detail') {
+    snap.params.code = String(params.code || AppState.currentEtfCode || '0050').toUpperCase();
+  }
+  return snap;
+}
+
+function sameSnapshot(a, b) {
+  return Boolean(a && b && JSON.stringify(a) === JSON.stringify(b));
+}
+
+function updateHistoryButtons() {
+  const backBtn = document.getElementById('nav-back-btn');
+  const fwdBtn = document.getElementById('nav-forward-btn');
+  if (backBtn) backBtn.disabled = navHistoryIndex <= 0;
+  if (fwdBtn) fwdBtn.disabled = navHistoryIndex < 0 || navHistoryIndex >= navHistoryStack.length - 1;
+}
 
 function closeMobileSidebar() {
   document.getElementById('sidebar')?.classList.remove('open');
@@ -59,7 +86,7 @@ function syncNavHighlight() {
   });
 }
 
-export async function navigate(view, params = {}) {
+export async function navigate(view, params = {}, opts = {}) {
   closeMobileSidebar();
   AppState.currentView = view;
 
@@ -73,6 +100,23 @@ export async function navigate(view, params = {}) {
   } else if (view === 'etf-detail') {
     if (params.code) AppState.currentEtfCode = String(params.code).toUpperCase();
   }
+
+  // Record in-app Back/Forward navigation history (skip when triggered by back/forward buttons themselves)
+  if (!opts.fromHistory) {
+    const snap = makeHistorySnapshot(view, params);
+    const currentSnap = navHistoryStack[navHistoryIndex];
+    if (!sameSnapshot(currentSnap, snap)) {
+      if (navHistoryIndex < navHistoryStack.length - 1) {
+        navHistoryStack.splice(navHistoryIndex + 1);
+      }
+      navHistoryStack.push(snap);
+      if (navHistoryStack.length > 60) {
+        navHistoryStack.shift();
+      }
+      navHistoryIndex = navHistoryStack.length - 1;
+    }
+  }
+  updateHistoryButtons();
 
   syncNavHighlight();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -93,6 +137,8 @@ export async function navigate(view, params = {}) {
   else if (view === 'inst-ranking') await renderInstRankingView(main, navigate);
   else if (view === 'manual') renderManualView(main, navigate);
   else await renderStockAnalysisView(main, navigate);
+
+  enableSortableTables(main);
 }
 
 async function bootstrapApp() {
@@ -143,6 +189,28 @@ async function bootstrapApp() {
         navigate('stock', { code: sec.code, tab: AppState.currentView === 'stock' ? AppState.currentStockTab : 'overview' });
       }
     });
+
+    // Bind Back / Forward History Buttons
+    document.getElementById('nav-back-btn')?.addEventListener('click', () => {
+      if (navHistoryIndex > 0) {
+        navHistoryIndex--;
+        const snap = navHistoryStack[navHistoryIndex];
+        navigate(snap.view, snap.params, { fromHistory: true });
+      }
+    });
+    document.getElementById('nav-forward-btn')?.addEventListener('click', () => {
+      if (navHistoryIndex < navHistoryStack.length - 1) {
+        navHistoryIndex++;
+        const snap = navHistoryStack[navHistoryIndex];
+        navigate(snap.view, snap.params, { fromHistory: true });
+      }
+    });
+
+    // Automatically attach ▲▼ sorting whenever dynamic content updates inside #main-content
+    if (main && typeof MutationObserver !== 'undefined') {
+      const sortObserver = new MutationObserver(() => enableSortableTables(main));
+      sortObserver.observe(main, { childList: true, subtree: true });
+    }
 
     // Bind Sidebar & Mobile Navigation clicks
     document.querySelectorAll('[data-nav]').forEach(btn => {

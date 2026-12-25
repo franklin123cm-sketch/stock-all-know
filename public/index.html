@@ -139,8 +139,14 @@
 
       <!-- Global Top Search & Data Freshness Bar (Hidden ONLY on strict ETF Category Page per rule!) -->
       <header id="global-topbar" class="global-topbar">
-        <div class="topbar-search-area">
-          <div id="global-search-mount" class="search-mount-full"></div>
+        <div class="topbar-nav-search-row">
+          <div class="history-nav-group" role="group" aria-label="瀏覽歷史切換">
+            <button id="nav-back-btn" class="hist-btn hist-back" type="button" title="回到上一個瀏覽畫面" disabled>◀ 上一頁</button>
+            <button id="nav-forward-btn" class="hist-btn hist-forward" type="button" title="前往下一個瀏覽畫面" disabled>下一頁 ▶</button>
+          </div>
+          <div class="topbar-search-area">
+            <div id="global-search-mount" class="search-mount-full"></div>
+          </div>
         </div>
         <div class="topbar-status-area">
           <span id="topbar-date-pill" class="date-status-pill">盤後資料日期：--</span>

@@ -1018,28 +1018,69 @@ export async function renderAiAdvisorView(container) {
           ` : ''}
         </div>
 
-        <table class="data-table">
-          <thead><tr><th>報酬假設情境</th><th class="num-col">假設年化報酬</th><th class="num-col">退休預估總資產</th><th class="num-col">預估月現金流</th><th class="num-col">每月盈餘／缺口</th></tr></thead>
-          <tbody>
-            ${[
-              ['保守情境', res.scenarios.conservative],
-              ['基準情境', res.scenarios.base],
-              ['樂觀情境', res.scenarios.optimistic]
-            ].map(([lbl, sc]) => `
-              <tr>
-                <td><strong>${lbl}</strong></td>
-                <td class="num-col">${fmtNum(sc.assumedAnnualReturnPct, 2)}%</td>
-                <td class="num-col">${fmtInt(sc.projectedAsset)} 元</td>
-                <td class="num-col">${fmtInt(sc.estMonthlyCashflow)} 元</td>
-                <td class="num-col ${sc.monthlyGap >= 0 ? ' down' : ' up'}" style="color:${sc.monthlyGap >= 0 ? '#34d399' : '#fb7185'} !important;font-weight:700;">
-                  ${sc.monthlyGap >= 0 ? '+' : ''}${fmtInt(sc.monthlyGap)} 元
-                </td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>報酬假設情境</th><th class="num-col">假設年化報酬</th><th class="num-col">退休預估總資產</th><th class="num-col">預估月現金流</th><th class="num-col">每月盈餘／缺口</th></tr></thead>
+            <tbody>
+              ${[
+                ['悲觀情境', res.scenarios.pessimistic],
+                ['保守情境', res.scenarios.conservative],
+                ['基準情境', res.scenarios.base],
+                ['樂觀情境', res.scenarios.optimistic],
+                ['超乎預期', res.scenarios.outperform]
+              ].filter(([, sc]) => Boolean(sc)).map(([lbl, sc]) => `
+                <tr ${lbl === '基準情境' ? 'style="background:rgba(56,189,248,0.08);"' : ''}>
+                  <td><strong>${lbl}</strong></td>
+                  <td class="num-col">${fmtNum(sc.assumedAnnualReturnPct, 2)}%</td>
+                  <td class="num-col">${fmtInt(sc.projectedAsset)} 元</td>
+                  <td class="num-col">${fmtInt(sc.estMonthlyCashflow)} 元</td>
+                  <td class="num-col ${sc.monthlyGap >= 0 ? ' down' : ' up'}" style="color:${sc.monthlyGap >= 0 ? '#34d399' : '#fb7185'} !important;font-weight:700;">
+                    ${sc.monthlyGap >= 0 ? '+' : ''}${fmtInt(sc.monthlyGap)} 元
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
+
+    ${Array.isArray(res.profileComparison) ? `
+      <div class="card" style="margin-top:14px;">
+        <div class="card-header">
+          <h3 class="card-title">四級風險承受度配置對照總表（每一層拉開明顯落差）</h3>
+          <span class="card-sub">目前選取：<strong style="color:#38bdf8;">${esc(res.profileComparison.find(p => p.key === res.inputs.riskProfile)?.label || '')}</strong></span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>風險屬性</th>
+                <th class="num-col">核心市值</th>
+                <th class="num-col">衛星成長/主題</th>
+                <th class="num-col">股票合計</th>
+                <th class="num-col">債券配置</th>
+                <th class="num-col">預備現金</th>
+                <th>定位說明</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${res.profileComparison.map(pf => `
+                <tr ${pf.key === res.inputs.riskProfile ? 'style="background:rgba(56,189,248,0.12);"' : ''}>
+                  <td><strong>${esc(pf.label)}</strong>${pf.key === res.inputs.riskProfile ? ' <span class="badge badge-listed">目前</span>' : ''}</td>
+                  <td class="num-col">${pf.core}%</td>
+                  <td class="num-col">${pf.satellite}%</td>
+                  <td class="num-col"><strong>${pf.equityTotal}%</strong></td>
+                  <td class="num-col" style="color:${pf.bond === 0 ? '#fbbf24' : '#cbd5e1'};"><strong>${pf.bond}%</strong></td>
+                  <td class="num-col">${pf.cash}%</td>
+                  <td style="white-space:normal;">${esc(pf.note)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ` : ''}
   `;
 
   document.getElementById('adv-calc-btn')?.addEventListener('click', () => {

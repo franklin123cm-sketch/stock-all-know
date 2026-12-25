@@ -524,10 +524,19 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }
 
   function layoutSizes() {
-    const viewH = isLandscapeSim ? window.innerWidth : window.innerHeight;
-    const totalH = isFullscreen ? Math.max(230, viewH - (isLandscapeSim ? 112 : 138)) : 500;
-    mainH = Math.round(totalH * mainRatio);
-    subH = Math.max(isLandscapeSim ? 72 : 100, totalH - mainH - 8);
+    const colH = Math.floor(chartCol.clientHeight || 0);
+    let totalH;
+    if (isFullscreen && colH > 120) {
+      totalH = colH;
+    } else if (isFullscreen) {
+      const viewH = isLandscapeSim ? window.innerWidth : window.innerHeight;
+      totalH = Math.max(200, viewH - (isLandscapeSim ? 120 : 190));
+    } else {
+      totalH = 500;
+    }
+    const availH = Math.max(160, totalH - 8);
+    subH = Math.max(isLandscapeSim ? 62 : 84, Math.round(availH * (1 - mainRatio)));
+    mainH = Math.max(96, availH - subH);
     mainPane.style.height = `${mainH}px`;
     subPane.style.height = `${subH}px`;
     chartW = Math.max(260, Math.floor(chartCol.clientWidth || 780));
@@ -2031,10 +2040,20 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     try { screen.orientation?.unlock?.(); } catch {}
   };
 
+  const relayoutAsync = () => {
+    layoutSizes();
+    renderAll();
+    requestAnimationFrame(() => {
+      if (!document.body.contains(root)) return;
+      layoutSizes();
+      renderAll();
+    });
+  };
+
   const toggleLandscape = async () => {
     if (isLandscapeSim) {
       exitLandscape();
-      layoutSizes(); renderAll();
+      relayoutAsync();
       return;
     }
     // Try native orientation lock on Android Chrome fullscreen first
@@ -2052,10 +2071,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       root.classList.add('tv-landscape-sim');
     }
     if (rotateBtn) {
-      rotateBtn.textContent = lockedNative ? '⇅ 直向' : '⇅ 直向';
+      rotateBtn.textContent = '⇅ 直向';
       rotateBtn.classList.add('active');
     }
-    layoutSizes(); renderAll();
+    relayoutAsync();
   };
   rotateBtn?.addEventListener('click', toggleLandscape);
 
@@ -2092,10 +2111,17 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     }
     applyFullscreenUi();
     if (typeof opts.onFullscreenChange === 'function') opts.onFullscreenChange(isFullscreen);
-    layoutSizes(); renderAll();
+    relayoutAsync();
   };
   fsBtn?.addEventListener('click', toggleFullscreen);
-  if (isFullscreen) applyFullscreenUi();
+  if (isFullscreen) {
+    applyFullscreenUi();
+    requestAnimationFrame(() => {
+      if (!document.body.contains(root)) return;
+      layoutSizes();
+      renderAll();
+    });
+  }
 
   // Symbol Switcher Popover (click symbol badge to search & switch stock/ETF directly, works in fullscreen!)
   const symWrap = root.querySelector('#tv-symbol-wrap');

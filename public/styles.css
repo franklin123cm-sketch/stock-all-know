@@ -1489,3 +1489,118 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   .tv-hint { display: none; }
   .tv-candle-card { left: 8px; right: 8px; top: auto; bottom: 8px; min-width: 0; }
 }
+
+/* TradingView Price Scale Menu & Bottom Range Footer */
+.tv-scale-menu {
+  position: absolute;
+  z-index: 95;
+  min-width: 228px;
+  background: #141e36;
+  border: 1px solid var(--border-light);
+  border-radius: 9px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tv-sm-item {
+  border: none;
+  background: transparent;
+  color: #f1f5f9;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+.tv-sm-item:hover {
+  background: rgba(56, 189, 248, 0.2);
+  color: #fff;
+}
+.tv-sm-item kbd {
+  margin-left: auto;
+  font-size: 11px;
+  color: #94a3b8;
+  font-family: "Consolas", monospace;
+}
+.tv-sm-chk {
+  width: 14px;
+  display: inline-block;
+  color: #38bdf8;
+  font-weight: 900;
+}
+.tv-sm-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 2px;
+}
+
+.tv-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: #0b1120;
+  flex-wrap: wrap;
+}
+.tv-range-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tv-range-btn {
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.tv-range-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  color: #fff;
+}
+.tv-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.tv-scale-badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-weight: 700;
+  font-size: 11px;
+}
+.tv-clock {
+  color: #94a3b8;
+  font-family: "Consolas", monospace;
+}
+.tv-gear-btn {
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  color: #e2e8f0;
+  border-radius: 5px;
+  width: 26px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+}
+.tv-gear-btn:hover {
+  border-color: var(--primary);
+  color: #fff;
+}

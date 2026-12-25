@@ -199,6 +199,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   let openFlyoutId = null;
   let colorPaletteOpen = false;
   let isFullscreen = Boolean(opts.startFullscreen);
+  let isLandscapeSim = false;
+  let toolsOpenMobile = false;
   let mainRatio = loadMainRatio();
 
   let scaleMode = 'normal';
@@ -309,9 +311,11 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         </div>
         <div class="tv-tb-right">
           <span class="tv-hint">點畫線可拖曳移動／拉端點重繪｜右鍵開設定</span>
+          <button type="button" class="ghost-btn sm tv-mobile-only-btn" id="tv-mobile-tools-btn" title="展開／收合畫線工具">✎ 畫線</button>
           <button type="button" class="ghost-btn sm" id="tv-undo-top">↶ 復原</button>
           <button type="button" class="ghost-btn sm" id="tv-redo-top">↷ 重做</button>
           <button type="button" class="ghost-btn sm" id="tv-reset-btn" title="重設價格座標 (Alt+R)">重設視角</button>
+          <button type="button" class="ghost-btn sm hidden" id="tv-rotate-btn" title="切換橫向全螢幕檢視">↻ 橫向</button>
           <button type="button" class="btn sm" id="tv-fs-btn">⛶ 全螢幕</button>
         </div>
       </div>
@@ -437,6 +441,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       <div class="tv-footer">
         <div class="tv-range-group">
           ${QUICK_RANGES.map(r => `<button type="button" class="tv-range-btn" data-range="${r.id}">${r.label}</button>`).join('')}
+          <span class="tv-zoom-group" title="單手縮放 K 線">
+            <button type="button" class="tv-range-btn tv-zoom-btn" id="tv-zoom-out-btn" title="縮小（顯示更多根）">−</button>
+            <button type="button" class="tv-range-btn tv-zoom-btn" id="tv-zoom-in-btn" title="放大（顯示更細）">＋</button>
+          </span>
         </div>
         <div class="tv-footer-right">
           <span id="tv-scale-badge" class="tv-scale-badge">常規</span>
@@ -506,13 +514,22 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     return { start: end - cnt, end, len: cnt };
   }
 
+  function getCanvasPoint(cv, clientX, clientY) {
+    const rect = cv.getBoundingClientRect();
+    if (isLandscapeSim) {
+      return { x: clientY - rect.top, y: rect.right - clientX };
+    }
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
   function layoutSizes() {
-    const totalH = isFullscreen ? Math.max(420, window.innerHeight - 138) : 500;
+    const viewH = isLandscapeSim ? window.innerWidth : window.innerHeight;
+    const totalH = isFullscreen ? Math.max(230, viewH - (isLandscapeSim ? 112 : 138)) : 500;
     mainH = Math.round(totalH * mainRatio);
-    subH = Math.max(100, totalH - mainH - 8);
+    subH = Math.max(isLandscapeSim ? 72 : 100, totalH - mainH - 8);
     mainPane.style.height = `${mainH}px`;
     subPane.style.height = `${subH}px`;
-    chartW = Math.max(300, Math.floor(chartCol.clientWidth || 780));
+    chartW = Math.max(260, Math.floor(chartCol.clientWidth || 780));
     const legendLeft = axisSide === 'left' ? AXIS_W + 8 : 10;
     mainLegend.style.left = `${legendLeft}px`;
     subLegend.style.left = `${legendLeft}px`;
@@ -701,19 +718,19 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }
 
   // Hit-test anchor handle first (returns handle index 0/1/2 or -1)
-  function hitTestHandle(mx, my, dIdx, rng) {
+  function hitTestHandle(mx, my, dIdx, rng, tol = 10) {
     if (dIdx == null || !drawings[dIdx]) return -1;
     const d = drawings[dIdx];
     if (d.type === 'brush' || d.type === 'highlighter') return -1;
     const pts = (d.points || []).map(p => pointToPixel(p, rng)).filter(Boolean);
     for (let i = 0; i < pts.length; i++) {
-      if (Math.hypot(mx - pts[i].x, my - pts[i].y) <= 10) return i;
+      if (Math.hypot(mx - pts[i].x, my - pts[i].y) <= tol) return i;
     }
     return -1;
   }
 
-  function hitTestDrawing(mx, my, rng) {
-    const HIT_TOL = 10;
+  function hitTestDrawing(mx, my, rng, tol = 10) {
+    const HIT_TOL = tol;
     for (let i = drawings.length - 1; i >= 0; i--) {
       const d = drawings[i];
       const pts = (d.points || []).map(p => pointToPixel(p, rng)).filter(Boolean);
@@ -1629,17 +1646,279 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   });
   root.querySelector('#tv-fp-del')?.addEventListener('click', deleteSelectedDrawing);
 
-  // Splitter drag
+  // Zoom buttons (+/-) for easy single-handed mobile zooming
+  const zoomBy = (factor) => {
+    const minBars = 12;
+    const maxBars = Math.max(minBars, series.length + 120);
+    visibleCount = Math.max(minBars, Math.min(maxBars, Math.round(visibleCount * factor)));
+    viewEnd = Math.max(visibleCount, Math.min(getMaxEnd(), viewEnd));
+    renderAll();
+  };
+  root.querySelector('#tv-zoom-in-btn')?.addEventListener('click', () => zoomBy(0.75));
+  root.querySelector('#tv-zoom-out-btn')?.addEventListener('click', () => zoomBy(1.33));
+
+  // Mobile drawing toolbar toggle
+  const mobileToolsBtn = root.querySelector('#tv-mobile-tools-btn');
+  const leftToolsEl = root.querySelector('#tv-left-tools');
+  mobileToolsBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toolsOpenMobile = !toolsOpenMobile;
+    leftToolsEl?.classList.toggle('mobile-open', toolsOpenMobile);
+    mobileToolsBtn.classList.toggle('active', toolsOpenMobile);
+    mobileToolsBtn.textContent = toolsOpenMobile ? '✕ 收起工具' : '✎ 畫線';
+    setTimeout(() => { layoutSizes(); renderAll(); }, 20);
+  });
+
+  // Mobile Touch Gestures: 1-finger pan / drag drawing, 2-finger pinch zoom, tap candle card, long-press menu
+  let touchPinchStartDist = 0;
+  let touchPinchStartCount = 90;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchMoved = false;
+  let touchLongPressTimer = null;
+  let touchLongPressed = false;
+  let lastTouchPt = null;
+
+  const clearLongPress = () => {
+    if (touchLongPressTimer) { clearTimeout(touchLongPressTimer); touchLongPressTimer = null; }
+  };
+
+  mainCanvas.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      clearLongPress();
+      isPanning = false; dragDrawMode = null; isScalingY = false; isBrushing = false;
+      const p1 = e.touches[0], p2 = e.touches[1];
+      touchPinchStartDist = Math.max(10, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
+      touchPinchStartCount = visibleCount;
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    e.preventDefault();
+    toggleScaleMenu(false); drawMenu.classList.add('hidden');
+    colorPopup.classList.add('hidden'); colorPaletteOpen = false;
+    symPop?.classList.add('hidden');
+
+    const t = e.touches[0];
+    const { x, y } = getCanvasPoint(mainCanvas, t.clientX, t.clientY);
+    touchStartX = x; touchStartY = y; touchMoved = false; touchLongPressed = false;
+    lastTouchPt = { x, y };
+
+    const rng = getViewRange();
+    const pt = pixelToDataPoint(x, y, rng);
+    hoverPane = 'main';
+    hoverIdx = idxForX(x, rng);
+    hoverY = y;
+
+    if (isOnPriceAxis(x)) {
+      isScalingY = true; scaleDragStartY = y; scaleDragStartBounds = { ...lastRawBounds };
+      return;
+    }
+
+    clearLongPress();
+    touchLongPressTimer = setTimeout(() => {
+      if (touchMoved) return;
+      touchLongPressed = true;
+      if (!hideDrawings) {
+        const hit = hitTestDrawing(x, y, rng, 20);
+        if (hit != null) {
+          selectedDrawingIdx = hit; syncFloatProps();
+          const dmEdit = drawMenu.querySelector('#tv-dm-edit');
+          if (dmEdit) dmEdit.style.display = isTextType(drawings[hit].type) ? 'flex' : 'none';
+          drawMenu.style.left = `${Math.max(8, Math.min(chartW - 190, x))}px`;
+          drawMenu.style.top = `${Math.max(8, Math.min(mainH - 170, y))}px`;
+          drawMenu.classList.remove('hidden');
+          renderAll();
+          return;
+        }
+      }
+      if (hoverIdx < series.length) {
+        pinnedIdx = hoverIdx;
+        renderCandlePopup();
+        renderAll();
+      }
+    }, 480);
+
+    if (activeTool === 'cursor') {
+      if (!hideDrawings && !lockDrawings && selectedDrawingIdx != null) {
+        const hIdx = hitTestHandle(x, y, selectedDrawingIdx, rng, 22);
+        if (hIdx >= 0) {
+          dragDrawMode = 'handle'; dragDrawIdx = selectedDrawingIdx; dragHandleIdx = hIdx;
+          return;
+        }
+      }
+      if (!hideDrawings) {
+        const hit = hitTestDrawing(x, y, rng, 18);
+        if (hit != null) {
+          selectedDrawingIdx = hit; syncFloatProps();
+          if (!lockDrawings) {
+            dragDrawMode = 'move'; dragDrawIdx = hit;
+            dragStartDataPt = pt;
+            dragOrigPoints = (drawings[hit].points || []).map(p => ({ ...p }));
+          }
+          renderAll();
+          return;
+        }
+      }
+      isPanning = true; panStartX = x; panStartEnd = viewEnd;
+      return;
+    }
+
+    if (activeTool === 'brush' || activeTool === 'highlighter') {
+      clearLongPress();
+      isBrushing = true; draftPts = [pt];
+    }
+  }, { passive: false });
+
+  mainCanvas.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && touchPinchStartDist > 0) {
+      e.preventDefault();
+      clearLongPress();
+      const p1 = e.touches[0], p2 = e.touches[1];
+      const dist = Math.max(10, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
+      const scale = touchPinchStartDist / dist;
+      const minBars = 12;
+      const maxBars = Math.max(minBars, series.length + 120);
+      visibleCount = Math.max(minBars, Math.min(maxBars, Math.round(touchPinchStartCount * scale)));
+      viewEnd = Math.max(visibleCount, Math.min(getMaxEnd(), viewEnd));
+      renderAll();
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    e.preventDefault();
+    const t = e.touches[0];
+    const { x, y } = getCanvasPoint(mainCanvas, t.clientX, t.clientY);
+    lastTouchPt = { x, y };
+    if (Math.hypot(x - touchStartX, y - touchStartY) > 6) {
+      touchMoved = true;
+      clearLongPress();
+    }
+
+    const rng = getViewRange();
+    if (dragDrawMode && dragDrawIdx != null && drawings[dragDrawIdx]) {
+      const pt = pixelToDataPoint(x, y, rng);
+      const d = drawings[dragDrawIdx];
+      if (dragDrawMode === 'handle' && dragHandleIdx >= 0 && d.points?.[dragHandleIdx]) {
+        d.points[dragHandleIdx] = pt;
+      } else if (dragDrawMode === 'move' && dragStartDataPt && dragOrigPoints) {
+        const dIdx = pt.idx - dragStartDataPt.idx;
+        const dPrice = pt.price - dragStartDataPt.price;
+        d.points = dragOrigPoints.map(op => ({ idx: op.idx + dIdx, price: op.price + dPrice }));
+      }
+      renderAll();
+      return;
+    }
+    if (isScalingY && scaleDragStartBounds) {
+      const deltaY = y - scaleDragStartY;
+      const span = Math.max(1e-4, scaleDragStartBounds.maxP - scaleDragStartBounds.minP);
+      const factor = Math.max(0.2, Math.min(5, Math.exp(deltaY * 0.006)));
+      const mid = (scaleDragStartBounds.maxP + scaleDragStartBounds.minP) / 2;
+      autoScale = false;
+      manualPriceBounds = { minP: mid - (span * factor) / 2, maxP: mid + (span * factor) / 2 };
+      syncScaleMenuChecks(); renderAll();
+      return;
+    }
+    if (isBrushing) {
+      draftPts.push(pixelToDataPoint(x, y, rng));
+      renderAll();
+      return;
+    }
+    if (isPanning) {
+      const plotW = Math.max(1, chartW - getPadL() - getPadR());
+      const barStep = plotW / Math.max(1, rng.len);
+      const deltaBars = Math.round((panStartX - x) / barStep);
+      viewEnd = Math.max(rng.len, Math.min(getMaxEnd(), panStartEnd + deltaBars));
+      renderAll();
+      return;
+    }
+    hoverPane = 'main';
+    hoverIdx = idxForX(x, rng);
+    hoverY = y;
+    renderAll();
+  }, { passive: false });
+
+  const endTouch = () => {
+    clearLongPress();
+    if (dragDrawMode) {
+      dragDrawMode = null; dragDrawIdx = null; dragHandleIdx = -1; dragStartDataPt = null; dragOrigPoints = null;
+      persistDrawings();
+    }
+    if (isBrushing) {
+      isBrushing = false;
+      if (draftPts.length >= 2) { drawings.push({ type: activeTool, color: activeColor, points: draftPts }); redoStack = []; persistDrawings(); }
+      draftPts = []; renderAll();
+    }
+    const wasPinching = touchPinchStartDist > 0;
+    touchPinchStartDist = 0;
+    const wasPanning = isPanning;
+    isPanning = false; isScalingY = false;
+
+    // Treat short stationary single-finger touch as a tap
+    if (!wasPinching && !touchMoved && !touchLongPressed && lastTouchPt) {
+      const { x, y } = lastTouchPt;
+      const rng = getViewRange();
+      const pt = pixelToDataPoint(x, y, rng);
+      if (activeTool !== 'cursor') {
+        const meta = TOOL_META[activeTool];
+        if (meta?.pts === 1) {
+          if (isTextType(activeTool)) {
+            openInlineTextEditor({ mode: 'create', type: activeTool, pt }, x, y, activeTool === 'text' ? '新增文字' : (activeTool === 'pricenote' ? '' : '筆記'));
+          } else {
+            drawings.push({ type: activeTool, color: activeColor, points: [pt] });
+            selectedDrawingIdx = drawings.length - 1; syncFloatProps();
+            redoStack = []; persistDrawings(); draftPts = []; setTool('cursor');
+          }
+        } else if (meta) {
+          draftPts.push(pt);
+          if (meta.pts > 1 && draftPts.length >= meta.pts) {
+            drawings.push({ type: activeTool, color: activeTool === 'measure' ? '#38bdf8' : activeColor, points: draftPts });
+            selectedDrawingIdx = drawings.length - 1; syncFloatProps();
+            if (activeTool !== 'measure') { redoStack = []; persistDrawings(); }
+            draftPts = []; setTool('cursor');
+          } else renderAll();
+        }
+      } else if (wasPanning && !isOnPriceAxis(x)) {
+        if (hideDrawings || hitTestDrawing(x, y, rng, 18) == null) {
+          selectedDrawingIdx = null; syncFloatProps();
+          const clickedIdx = idxForX(x, rng);
+          if (clickedIdx >= series.length) {
+            pinnedIdx = null; candleCard.classList.add('hidden');
+          } else {
+            pinnedIdx = (pinnedIdx === clickedIdx) ? null : clickedIdx;
+            renderCandlePopup();
+          }
+          renderAll();
+        }
+      }
+    }
+    lastTouchPt = null;
+  };
+  mainCanvas.addEventListener('touchend', endTouch);
+  mainCanvas.addEventListener('touchcancel', endTouch);
+
+  // Splitter drag (mouse + touch)
   let isSplitting = false;
-  splitter.addEventListener('mousedown', (e) => { e.preventDefault(); isSplitting = true; document.body.style.userSelect = 'none'; });
-  window.addEventListener('mousemove', (e) => {
-    if (!isSplitting) return;
+  const applySplitClient = (clientX, clientY) => {
     const colRect = chartCol.getBoundingClientRect();
-    mainRatio = Math.max(0.45, Math.min(0.85, (e.clientY - colRect.top) / Math.max(200, colRect.height)));
+    const pos = isLandscapeSim ? (clientX - colRect.left) : (clientY - colRect.top);
+    const total = isLandscapeSim ? Math.max(180, colRect.width) : Math.max(200, colRect.height);
+    mainRatio = Math.max(0.45, Math.min(0.85, pos / total));
     localStorage.setItem(STORAGE_SPLIT_KEY, String(mainRatio.toFixed(2)));
     layoutSizes(); renderAll();
+  };
+  splitter.addEventListener('mousedown', (e) => { e.preventDefault(); isSplitting = true; document.body.style.userSelect = 'none'; });
+  splitter.addEventListener('touchstart', (e) => { e.preventDefault(); isSplitting = true; }, { passive: false });
+  window.addEventListener('mousemove', (e) => {
+    if (!isSplitting) return;
+    applySplitClient(e.clientX, e.clientY);
   });
+  window.addEventListener('touchmove', (e) => {
+    if (!isSplitting || e.touches.length !== 1) return;
+    e.preventDefault();
+    applySplitClient(e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: false });
   window.addEventListener('mouseup', () => { if (isSplitting) { isSplitting = false; document.body.style.userSelect = ''; } });
+  window.addEventListener('touchend', () => { if (isSplitting) isSplitting = false; });
 
   // Undo / Redo / Right-click menu actions
   const doUndo = () => {
@@ -1738,13 +2017,58 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   root.querySelector('#tv-reset-btn')?.addEventListener('click', resetScaleAndView);
 
   const fsBtn = root.querySelector('#tv-fs-btn');
+  const rotateBtn = root.querySelector('#tv-rotate-btn');
+
+  const exitLandscape = () => {
+    isLandscapeSim = false;
+    root.classList.remove('tv-landscape-sim');
+    if (rotateBtn) {
+      rotateBtn.textContent = '↻ 橫向';
+      rotateBtn.classList.remove('active');
+    }
+    try { screen.orientation?.unlock?.(); } catch {}
+  };
+
+  const toggleLandscape = async () => {
+    if (isLandscapeSim) {
+      exitLandscape();
+      layoutSizes(); renderAll();
+      return;
+    }
+    // Try native orientation lock on Android Chrome fullscreen first
+    let lockedNative = false;
+    if (root.requestFullscreen && screen.orientation?.lock) {
+      try {
+        if (!document.fullscreenElement) await root.requestFullscreen();
+        await screen.orientation.lock('landscape');
+        lockedNative = true;
+      } catch {}
+    }
+    if (!lockedNative) {
+      // Fallback CSS 90° rotated fullscreen (works on iPhone Safari & all browsers!)
+      isLandscapeSim = true;
+      root.classList.add('tv-landscape-sim');
+    }
+    if (rotateBtn) {
+      rotateBtn.textContent = lockedNative ? '⇅ 直向' : '⇅ 直向';
+      rotateBtn.classList.add('active');
+    }
+    layoutSizes(); renderAll();
+  };
+  rotateBtn?.addEventListener('click', toggleLandscape);
+
   const applyFullscreenUi = () => {
     root.classList.toggle('tv-fullscreen', isFullscreen);
     document.body.style.overflow = isFullscreen ? 'hidden' : '';
     if (fsBtn) fsBtn.textContent = isFullscreen ? '✕ 退出全螢幕' : '⛶ 全螢幕';
+    if (rotateBtn) rotateBtn.classList.toggle('hidden', !isFullscreen);
+    if (!isFullscreen) exitLandscape();
   };
   const toggleFullscreen = () => {
     isFullscreen = !isFullscreen;
+    if (!isFullscreen && document.fullscreenElement) {
+      try { document.exitFullscreen?.(); } catch {}
+    }
     applyFullscreenUi();
     if (typeof opts.onFullscreenChange === 'function') opts.onFullscreenChange(isFullscreen);
     layoutSizes(); renderAll();

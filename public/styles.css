@@ -1801,3 +1801,104 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
 .tv-symbol-pop .ac-dropdown {
   max-height: 280px;
 }
+
+/* Mobile Touch Support & Fullscreen Landscape Rotation */
+#tv-main-canvas,
+#tv-sub-canvas,
+#tv-splitter {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.tv-mobile-only-btn {
+  display: none;
+}
+.tv-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+.tv-zoom-btn {
+  min-width: 28px;
+  font-size: 15px !important;
+  font-weight: 900 !important;
+  color: #7dd3fc !important;
+}
+#tv-rotate-btn.active {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+/* CSS 90° rotated landscape fullscreen (works on iPhone Safari & all mobile browsers) */
+.tv-workbench.tv-landscape-sim {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  width: 100vh !important;
+  height: 100vw !important;
+  max-width: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  transform: translate(-50%, -50%) rotate(90deg) !important;
+  transform-origin: center center !important;
+  z-index: 9999 !important;
+  overflow: hidden !important;
+}
+
+@media (max-width: 768px) {
+  .tv-mobile-only-btn {
+    display: inline-flex;
+  }
+  .tv-mobile-only-btn.active {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: #38bdf8;
+    color: #fff;
+  }
+  .tv-hint {
+    display: none !important;
+  }
+  .tv-left-tools {
+    display: none;
+  }
+  .tv-left-tools.mobile-open {
+    display: flex;
+    width: 48px;
+    padding: 4px 2px;
+  }
+  .tv-topbar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .tv-tb-left, .tv-tb-right {
+    gap: 5px;
+  }
+  .tv-symbol-btn {
+    font-size: 12.5px;
+    padding: 3px 8px;
+  }
+  .tv-ohlc-bar {
+    font-size: 11px;
+    padding: 3px 8px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .tv-footer {
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .tv-range-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 2px;
+  }
+  .tv-range-btn {
+    padding: 4px 7px;
+    white-space: nowrap;
+  }
+}

@@ -3,6 +3,7 @@ import { mountAutocomplete } from './autocomplete.js';
 
 const STORAGE_DRAW_PREFIX = 'sak_tv_drawings_v1_';
 const STORAGE_SPLIT_KEY = 'sak_tv_main_ratio_v1';
+const STORAGE_SHOW_SUB_KEY = 'sak_tv_show_sub_v1';
 
 // 20 curated colors in a 4x5 palette popup
 const DRAW_COLORS_20 = [
@@ -119,6 +120,10 @@ function loadMainRatio() {
   return Number.isFinite(n) && n >= 0.45 && n <= 0.85 ? n : 0.7;
 }
 
+function loadShowSubPane() {
+  return localStorage.getItem(STORAGE_SHOW_SUB_KEY) !== '0';
+}
+
 function formatPrice(v) {
   if (v == null || !Number.isFinite(v)) return '—';
   return Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2);
@@ -203,6 +208,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   let isLandscapeSim = false;
   let toolsOpenMobile = false;
   let mainRatio = loadMainRatio();
+  let showSubPane = loadShowSubPane();
 
   let scaleMode = 'normal';
   let autoScale = true;
@@ -250,7 +256,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   const AXIS_W = 68;
   const OUTER_PAD = 12;
   const MAIN_PAD_T = 48;
-  const MAIN_PAD_B = 14;
+  let MAIN_PAD_B = showSubPane ? 14 : 24;
   const SUB_PAD_T = 28;
   const SUB_PAD_B = 22;
 
@@ -377,6 +383,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
               <button type="button" class="tv-ind-chip ${indFlags.ma20 ? 'on' : ''}" data-ind="ma20" style="--chip-c:#fbbf24;">MA20</button>
               <button type="button" class="tv-ind-chip ${indFlags.ma60 ? 'on' : ''}" data-ind="ma60" style="--chip-c:#c084fc;">MA60</button>
               <button type="button" class="tv-ind-chip ${indFlags.bb ? 'on' : ''}" data-ind="bb" style="--chip-c:#a78bfa;">布林</button>
+              <button type="button" id="tv-add-sub-btn" class="tv-sub-add-btn ${showSubPane ? 'hidden' : ''}" title="重新新增副圖指標窗格">＋ 副圖</button>
               <span id="tv-main-ind-vals" class="tv-ind-vals"></span>
             </div>
 
@@ -421,20 +428,23 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
             <div id="tv-candle-card" class="tv-candle-card hidden"></div>
           </div>
 
-          <div class="tv-splitter" id="tv-splitter" title="上下拖曳調整 K 線與指標窗格高矮">
+          <div class="tv-splitter ${showSubPane ? '' : 'hidden'}" id="tv-splitter" title="上下拖曳調整 K 線與指標窗格高矮">
             <span class="tv-splitter-grip">⋯</span>
           </div>
 
-          <div class="tv-pane tv-sub-pane" id="tv-sub-pane">
-            <div class="tv-pane-legend" id="tv-sub-legend">
-              <span class="tv-legend-title">副圖指標：</span>
-              <select id="tv-sub-sel" class="tv-inline-select">
-                <option value="kd" ${subType === 'kd' ? 'selected' : ''}>KD (9, 3, 3)</option>
-                <option value="macd" ${subType === 'macd' ? 'selected' : ''}>MACD (12, 26, 9)</option>
-                <option value="rsi" ${subType === 'rsi' ? 'selected' : ''}>RSI (14)</option>
-                <option value="vol" ${subType === 'vol' ? 'selected' : ''}>成交量 (張)</option>
-              </select>
-              <span id="tv-sub-ind-vals" class="tv-ind-vals"></span>
+          <div class="tv-pane tv-sub-pane ${showSubPane ? '' : 'hidden'}" id="tv-sub-pane">
+            <div class="tv-pane-legend tv-sub-legend-bar" id="tv-sub-legend">
+              <div class="tv-sub-legend-left">
+                <span class="tv-legend-title">副圖指標：</span>
+                <select id="tv-sub-sel" class="tv-inline-select">
+                  <option value="kd" ${subType === 'kd' ? 'selected' : ''}>KD (9, 3, 3)</option>
+                  <option value="macd" ${subType === 'macd' ? 'selected' : ''}>MACD (12, 26, 9)</option>
+                  <option value="rsi" ${subType === 'rsi' ? 'selected' : ''}>RSI (14)</option>
+                  <option value="vol" ${subType === 'vol' ? 'selected' : ''}>成交量 (張)</option>
+                </select>
+                <span id="tv-sub-ind-vals" class="tv-ind-vals"></span>
+              </div>
+              <button type="button" id="tv-sub-close-btn" class="tv-sub-close-btn" title="關閉／刪除副圖（只留 K 線圖）">✕</button>
             </div>
             <canvas id="tv-sub-canvas"></canvas>
           </div>
@@ -527,6 +537,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }
 
   function layoutSizes() {
+    MAIN_PAD_B = showSubPane ? 14 : 24;
     const colH = Math.floor(chartCol.clientHeight || 0);
     let totalH;
     if (isFullscreen && colH > 120) {
@@ -537,19 +548,28 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     } else {
       totalH = 500;
     }
-    const availH = Math.max(160, totalH - 8);
-    subH = Math.max(isLandscapeSim ? 62 : 84, Math.round(availH * (1 - mainRatio)));
-    mainH = Math.max(96, availH - subH);
-    mainPane.style.height = `${mainH}px`;
-    subPane.style.height = `${subH}px`;
+    if (!showSubPane) {
+      mainH = Math.max(180, totalH);
+      subH = 0;
+      mainPane.style.height = `${mainH}px`;
+      subPane.style.height = '0px';
+    } else {
+      const availH = Math.max(160, totalH - 8);
+      subH = Math.max(isLandscapeSim ? 62 : 84, Math.round(availH * (1 - mainRatio)));
+      mainH = Math.max(96, availH - subH);
+      mainPane.style.height = `${mainH}px`;
+      subPane.style.height = `${subH}px`;
+    }
     chartW = Math.max(260, Math.floor(chartCol.clientWidth || 780));
     const legendLeft = axisSide === 'left' ? AXIS_W + 8 : 10;
     mainLegend.style.left = `${legendLeft}px`;
     subLegend.style.left = `${legendLeft}px`;
+    subLegend.style.right = axisSide === 'right' ? `${AXIS_W + 8}px` : '8px';
     candleCard.style.left = `${legendLeft}px`;
 
     const dpr = window.devicePixelRatio || 1;
-    for (const [cv, h] of [[mainCanvas, mainH], [subCanvas, subH]]) {
+    const pairs = showSubPane ? [[mainCanvas, mainH], [subCanvas, subH]] : [[mainCanvas, mainH]];
+    for (const [cv, h] of pairs) {
       cv.width = Math.round(chartW * dpr);
       cv.height = Math.round(h * dpr);
       cv.style.width = `${chartW}px`;
@@ -1203,6 +1223,32 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     ctx.beginPath(); ctx.moveTo(sepX, 0); ctx.lineTo(sepX, mainH); ctx.stroke();
 
     // ---- Sub Indicator Canvas ----
+    // If sub-chart is hidden, draw the date axis cleanly along the bottom of the main K-line chart!
+    if (!showSubPane) {
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10.5px Consolas, monospace';
+      const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 120)));
+      for (let t = 0; t < labelCount; t++) {
+        const idx = Math.min(rng.end - 1, rng.start + Math.round((t / Math.max(1, labelCount - 1)) * (rng.len - 1)));
+        const x = xForIdx(idx, rng);
+        const rawDt = formatFutureDate(idx);
+        const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
+        ctx.textAlign = t === 0 ? 'left' : (t === labelCount - 1 ? 'right' : 'center');
+        ctx.fillText(dtTxt, x, mainH - 6);
+      }
+      ctx.textAlign = 'left';
+      if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
+        const hx = xForIdx(hoverIdx, rng);
+        const rawDt = formatFutureDate(hoverIdx);
+        const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
+        const tw = ctx.measureText(dtTxt).width + 12;
+        const bx = Math.max(padL, Math.min(chartW - padR - tw, hx - tw / 2));
+        ctx.fillStyle = '#38bdf8'; ctx.fillRect(bx, mainH - 19, tw, 17);
+        ctx.fillStyle = '#090e1a'; ctx.font = 'bold 10.5px Consolas, monospace';
+        ctx.fillText(dtTxt, bx + 6, mainH - 7);
+      }
+      return;
+    }
+
     const sctx = subCanvas.getContext('2d');
     sctx.clearRect(0, 0, chartW, subH);
     const sPlotH = subH - SUB_PAD_T - SUB_PAD_B;
@@ -2057,6 +2103,24 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }));
 
   root.querySelector('#tv-sub-sel')?.addEventListener('change', (e) => { subType = e.target.value; renderAll(); });
+
+  const setShowSubPane = (show) => {
+    showSubPane = Boolean(show);
+    localStorage.setItem(STORAGE_SHOW_SUB_KEY, showSubPane ? '1' : '0');
+    subPane.classList.toggle('hidden', !showSubPane);
+    splitter.classList.toggle('hidden', !showSubPane);
+    root.querySelector('#tv-add-sub-btn')?.classList.toggle('hidden', showSubPane);
+    layoutSizes();
+    renderAll();
+  };
+  root.querySelector('#tv-sub-close-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setShowSubPane(false);
+  });
+  root.querySelector('#tv-add-sub-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setShowSubPane(true);
+  });
   root.querySelector('#tv-reset-btn')?.addEventListener('click', resetScaleAndView);
 
   const fsBtn = root.querySelector('#tv-fs-btn');

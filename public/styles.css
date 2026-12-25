@@ -1,10 +1,10 @@
 :root {
-  --bg-app: #090e1a;
+  --bg-app: #0B0F17;
   --bg-sidebar: #0d1324;
-  --bg-card: #121a2f;
+  --bg-card: #111827;
   --bg-card-alt: #17213a;
-  --bg-input: #0b1120;
-  --border: #23304f;
+  --bg-input: #0B0F17;
+  --border: #1F2937;
   --border-light: #2f416b;
   --text-main: #f1f5f9;
   --text-sec: #94a3b8;
@@ -842,56 +842,55 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   color: #fff;
 }
 
-/* Vivid Layered Blue Stock Header Card (stands out clearly from dark canvas) */
+/* Unified Dark Slate Stock Header Card (matches lower chart cards cleanly; active pill uses #2563EB) */
 .card.stock-header-card {
-  background: linear-gradient(135deg, #0d2b57 0%, #12407d 52%, #0c3163 100%);
-  border: 1.5px solid rgba(56, 189, 248, 0.72);
-  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.35), 0 10px 26px rgba(2, 132, 199, 0.24);
+  background: #111827;
+  border: 1px solid #1F2937;
+  box-shadow: none;
 }
 .stock-header-card #stk-watch-btn {
-  background: rgba(14, 165, 233, 0.28);
-  border: 1px solid #7dd3fc;
-  color: #f0f9ff;
+  background: #162032;
+  border: 1px solid #283548;
+  color: #e2e8f0;
   font-weight: 700;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: none;
 }
 .stock-header-card #stk-watch-btn:hover {
-  background: rgba(56, 189, 248, 0.45);
+  background: #1e293b;
+  border-color: #3b82f6;
   color: #fff;
 }
 .stock-header-card .subtabs-bar {
   margin: 12px 0 2px;
-  padding: 8px;
-  gap: 7px;
-  background: rgba(4, 16, 36, 0.56);
-  border: 1px solid rgba(56, 189, 248, 0.38);
-  border-radius: 10px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.42);
+  padding: 6px;
+  gap: 6px;
+  background: #0B0F17;
+  border: 1px solid #1F2937;
+  border-radius: 9px;
+  box-shadow: none;
 }
 .stock-header-card .subtab-pill {
   padding: 6px 11px;
-  border-radius: 7px;
-  border: 1px solid rgba(96, 165, 250, 0.62);
-  background: linear-gradient(180deg, rgba(37, 99, 235, 0.42) 0%, rgba(29, 78, 216, 0.32) 100%);
-  color: #e0f2fe;
+  border-radius: 6px;
+  border: 1px solid #283548;
+  background: #162032;
+  color: #cbd5e1;
   font-size: 12.5px;
-  font-weight: 700;
-  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.24), 0 2px 4px rgba(0, 0, 0, 0.35);
-  transition: transform 0.12s, background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  font-weight: 600;
+  box-shadow: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 .stock-header-card .subtab-pill:hover {
-  background: linear-gradient(180deg, rgba(14, 165, 233, 0.62) 0%, rgba(2, 132, 199, 0.48) 100%);
-  border-color: #bae6fd;
-  color: #ffffff;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(14, 165, 233, 0.32);
+  background: #1e293b;
+  border-color: #3b82f6;
+  color: #f8fafc;
 }
 .stock-header-card .subtab-pill.active {
-  background: linear-gradient(135deg, #0ea5e9 0%, #38bdf8 100%);
-  border-color: #f0f9ff;
-  color: #031528;
-  font-weight: 900;
-  box-shadow: 0 3px 14px rgba(56, 189, 248, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  background: #2563EB;
+  border-color: #3b82f6;
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: none;
 }
 
 /* KPI Stat Boxes */

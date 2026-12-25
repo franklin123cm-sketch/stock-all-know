@@ -50,7 +50,7 @@ export function aggregateBars(bars, timeframe) {
  * Compute technical indicator series for K-Line Workbench:
  * MA5, MA10, MA20, MA60, MA120, Bollinger(20, 2), KD(9,3,3), RSI(14), MACD(12,26,9), OBV, Volume Profile
  */
-export function computeTechnicalSeries(bars, keepCount = 600) {
+export function computeTechnicalSeries(bars, keepCount = 1500) {
   if (!bars || bars.length === 0) return { series: [], volumeProfile: [], volatilityCone: null };
   const n = bars.length;
   const closes = bars.map(b => b.close);

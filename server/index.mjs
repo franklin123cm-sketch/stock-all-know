@@ -876,7 +876,7 @@ const server = http.createServer(async (req, res) => {
         sourceBars = (tf === '1w' || tf === '1M') ? aggregateBars(dailyBars, tf) : dailyBars;
       }
 
-      const tech = computeTechnicalSeries(sourceBars, 800);
+      const tech = computeTechnicalSeries(sourceBars, 2600);
       return sendJson(res, 200, {
         code: sec.code,
         name: sec.name,

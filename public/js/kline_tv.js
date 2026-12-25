@@ -89,6 +89,7 @@ const QUICK_RANGES = [
   { id: 'ytd', label: 'YTD', days: 0 },
   { id: '1y', label: '1年', days: 366 },
   { id: '2y', label: '2年', days: 731 },
+  { id: '5y', label: '5年', days: 1826 },
   { id: 'all', label: '全部', days: 99999 }
 ];
 
@@ -429,11 +430,49 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     updateClock();
   }, 1000);
 
+  // Allow panning at least 1 full year into future blank space past the latest bar
+  function getFuturePad() {
+    if (tf === '1d') return 252;
+    if (tf === '1w') return 52;
+    if (tf === '1M') return 12;
+    return 250;
+  }
+
+  function getMaxEnd() {
+    return series.length + getFuturePad();
+  }
+
+  function formatFutureDate(globalIdx) {
+    if (globalIdx >= 0 && globalIdx < series.length) return String(series[globalIdx].date);
+    if (!series.length) return '';
+    const last = series[series.length - 1].date;
+    const offsetBars = globalIdx - (series.length - 1);
+    const base = new Date(`${String(last).slice(0, 10)}T00:00:00Z`);
+    if (Number.isNaN(base.getTime())) return '';
+    if (tf === '1M') {
+      base.setUTCMonth(base.getUTCMonth() + offsetBars);
+      return base.toISOString().slice(0, 7);
+    }
+    if (tf === '1w') {
+      base.setUTCDate(base.getUTCDate() + offsetBars * 7);
+      return base.toISOString().slice(0, 10);
+    }
+    if (tf.endsWith('m')) {
+      const mins = Number(tf.replace('m', '')) || 15;
+      base.setUTCMinutes(base.getUTCMinutes() + offsetBars * mins);
+      return base.toISOString().slice(5, 16).replace('T', ' ');
+    }
+    // Daily: approximate trading days (~7/5 calendar days)
+    base.setUTCDate(base.getUTCDate() + Math.round(offsetBars * 1.4));
+    return base.toISOString().slice(0, 10);
+  }
+
   function getViewRange() {
     const n = series.length;
     if (n === 0) return { start: 0, end: 0, len: 0 };
-    const cnt = Math.max(15, Math.min(n, Math.round(visibleCount)));
-    const end = Math.max(cnt, Math.min(n, Math.round(viewEnd)));
+    const maxTotal = getMaxEnd();
+    const cnt = Math.max(15, Math.min(maxTotal, Math.round(visibleCount)));
+    const end = Math.max(cnt, Math.min(maxTotal, Math.round(viewEnd)));
     return { start: end - cnt, end, len: cnt };
   }
 
@@ -496,7 +535,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const plotW = chartW - getPadL() - getPadR();
     const step = plotW / Math.max(1, rng.len);
     const local = Math.floor((x - getPadL()) / step);
-    return Math.max(0, Math.min(series.length - 1, rng.start + local));
+    return Math.max(0, Math.min(getMaxEnd() - 1, rng.start + local));
   }
 
   function yForPrice(p) {
@@ -826,7 +865,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   }
 
   function updateLegendAndOhlc(rng) {
-    const idx = hoverIdx != null ? hoverIdx : (pinnedIdx != null ? pinnedIdx : Math.max(0, rng.end - 1));
+    const rawIdx = hoverIdx != null ? hoverIdx : (pinnedIdx != null ? pinnedIdx : Math.max(0, Math.min(rng.end, series.length) - 1));
+    const idx = Math.max(0, Math.min(series.length - 1, rawIdx));
     const st = calcBarStats(series, idx);
     if (!st) return;
 
@@ -915,11 +955,14 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const ctx = mainCanvas.getContext('2d');
     ctx.clearRect(0, 0, chartW, mainH);
 
+    const dataEnd = Math.min(rng.end, series.length);
+
     // Price bounds
     if (autoScale || !manualPriceBounds) {
       let minP = Infinity, maxP = -Infinity;
-      for (let i = rng.start; i < rng.end; i++) {
+      for (let i = rng.start; i < dataEnd; i++) {
         const b = series[i];
+        if (!b) continue;
         if (b.low < minP) minP = b.low;
         if (b.high > maxP) maxP = b.high;
         if (indFlags.bb) {
@@ -929,6 +972,11 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         if (indFlags.ma5 && b.ma5 != null) { if (b.ma5 < minP) minP = b.ma5; if (b.ma5 > maxP) maxP = b.ma5; }
         if (indFlags.ma20 && b.ma20 != null) { if (b.ma20 < minP) minP = b.ma20; if (b.ma20 > maxP) maxP = b.ma20; }
         if (indFlags.ma60 && b.ma60 != null) { if (b.ma60 < minP) minP = b.ma60; if (b.ma60 > maxP) maxP = b.ma60; }
+      }
+      if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
+        const lastC = series[series.length - 1]?.close || 100;
+        minP = lastC * 0.85;
+        maxP = lastC * 1.15;
       }
       const padP = (maxP - minP) * 0.08 || 1;
       lastRawBounds = { minP: Math.max(0.01, minP - padP), maxP: maxP + padP };
@@ -949,8 +997,9 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     }
 
     // Candlesticks
-    for (let i = rng.start; i < rng.end; i++) {
+    for (let i = rng.start; i < dataEnd; i++) {
       const b = series[i];
+      if (!b) continue;
       const xc = xForIdx(i, rng);
       const isUp = b.close >= b.open;
       const color = isUp ? '#fb7185' : '#34d399';
@@ -987,8 +1036,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.6;
       if (dashed) ctx.setLineDash([4, 3]);
       ctx.beginPath(); let st = false;
-      for (let i = rng.start; i < rng.end; i++) {
-        const v = series[i][key]; if (v == null) continue;
+      for (let i = rng.start; i < dataEnd; i++) {
+        const v = series[i]?.[key]; if (v == null) continue;
         const x = xForIdx(i, rng), y = yForPrice(v);
         if (!st) { ctx.moveTo(x, y); st = true; } else ctx.lineTo(x, y);
       }
@@ -1053,8 +1102,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       }
       const drawSubLine = (key, color) => {
         sctx.strokeStyle = color; sctx.lineWidth = 1.7; sctx.beginPath(); let st = false;
-        for (let i = rng.start; i < rng.end; i++) {
-          const v = series[i][key]; if (v == null) continue;
+        for (let i = rng.start; i < dataEnd; i++) {
+          const v = series[i]?.[key]; if (v == null) continue;
           const x = xForIdx(i, rng), y = ySub(v);
           if (!st) { sctx.moveTo(x, y); st = true; } else sctx.lineTo(x, y);
         }
@@ -1064,23 +1113,23 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       else drawSubLine('rsi14', '#f472b6');
     } else if (subType === 'macd') {
       let maxAbs = 0.5;
-      for (let i = rng.start; i < rng.end; i++) {
-        for (const k of ['dif', 'dea', 'macdHist']) if (series[i][k] != null && Math.abs(series[i][k]) > maxAbs) maxAbs = Math.abs(series[i][k]);
+      for (let i = rng.start; i < dataEnd; i++) {
+        for (const k of ['dif', 'dea', 'macdHist']) if (series[i]?.[k] != null && Math.abs(series[i][k]) > maxAbs) maxAbs = Math.abs(series[i][k]);
       }
       maxAbs *= 1.15;
       const ySub = (v) => SUB_PAD_T + sPlotH / 2 - (v / maxAbs) * (sPlotH / 2);
       const yZ = ySub(0);
       sctx.strokeStyle = '#475569'; sctx.beginPath(); sctx.moveTo(padL, yZ); sctx.lineTo(chartW - padR, yZ); sctx.stroke();
-      for (let i = rng.start; i < rng.end; i++) {
-        const h = series[i].macdHist; if (h == null) continue;
+      for (let i = rng.start; i < dataEnd; i++) {
+        const h = series[i]?.macdHist; if (h == null) continue;
         const xc = xForIdx(i, rng), yh = ySub(h);
         sctx.fillStyle = h >= 0 ? 'rgba(251,113,133,0.85)' : 'rgba(52,211,153,0.85)';
         sctx.fillRect(xc - candleW / 2, Math.min(yZ, yh), candleW, Math.max(1, Math.abs(yh - yZ)));
       }
       const drawSubLine = (key, color) => {
         sctx.strokeStyle = color; sctx.lineWidth = 1.5; sctx.beginPath(); let st = false;
-        for (let i = rng.start; i < rng.end; i++) {
-          const v = series[i][key]; if (v == null) continue;
+        for (let i = rng.start; i < dataEnd; i++) {
+          const v = series[i]?.[key]; if (v == null) continue;
           const x = xForIdx(i, rng), y = ySub(v);
           if (!st) { sctx.moveTo(x, y); st = true; } else sctx.lineTo(x, y);
         }
@@ -1092,10 +1141,11 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       sctx.fillText((-maxAbs).toFixed(1), axX + 6, SUB_PAD_T + sPlotH);
     } else {
       let maxV = 1;
-      for (let i = rng.start; i < rng.end; i++) if ((series[i].volumeLots || 0) > maxV) maxV = series[i].volumeLots;
+      for (let i = rng.start; i < dataEnd; i++) if ((series[i]?.volumeLots || 0) > maxV) maxV = series[i].volumeLots;
       const ySub = (v) => SUB_PAD_T + sPlotH - (v / maxV) * sPlotH;
-      for (let i = rng.start; i < rng.end; i++) {
+      for (let i = rng.start; i < dataEnd; i++) {
         const b = series[i];
+        if (!b) continue;
         const xc = xForIdx(i, rng), yv = ySub(b.volumeLots || 0);
         sctx.fillStyle = b.close >= b.open ? 'rgba(251,113,133,0.78)' : 'rgba(52,211,153,0.78)';
         sctx.fillRect(xc - candleW / 2, yv, candleW, SUB_PAD_T + sPlotH - yv);
@@ -1109,7 +1159,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     for (let t = 0; t < labelCount; t++) {
       const idx = Math.min(rng.end - 1, rng.start + Math.round((t / Math.max(1, labelCount - 1)) * (rng.len - 1)));
       const x = xForIdx(idx, rng);
-      const dtTxt = String(series[idx]?.date || '').slice(tf.endsWith('m') ? 5 : 0);
+      const rawDt = formatFutureDate(idx);
+      const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
       sctx.textAlign = t === 0 ? 'left' : (t === labelCount - 1 ? 'right' : 'center');
       sctx.fillText(dtTxt, x, subH - 6);
     }
@@ -1120,7 +1171,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       sctx.save(); sctx.strokeStyle = 'rgba(226,232,240,0.18)'; sctx.setLineDash([4, 4]);
       sctx.beginPath(); sctx.moveTo(hx, 0); sctx.lineTo(hx, subH - SUB_PAD_B); sctx.stroke();
       sctx.setLineDash([]);
-      const dtTxt = String(series[hoverIdx]?.date || '').slice(tf.endsWith('m') ? 5 : 0);
+      const rawDt = formatFutureDate(hoverIdx);
+      const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
       const tw = sctx.measureText(dtTxt).width + 12;
       const bx = Math.max(padL, Math.min(chartW - padR - tw, hx - tw / 2));
       sctx.fillStyle = '#38bdf8'; sctx.fillRect(bx, subH - 19, tw, 17);
@@ -1284,9 +1336,10 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const rect = mainCanvas.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - getPadL()) / Math.max(1, chartW - getPadL() - getPadR())));
     const anchorIdx = rng.start + frac * rng.len;
-    const nextCnt = Math.max(15, Math.min(series.length, Math.round(rng.len * (e.deltaY < 0 ? 0.84 : 1.18))));
+    const maxEnd = getMaxEnd();
+    const nextCnt = Math.max(15, Math.min(maxEnd, Math.round(rng.len * (e.deltaY < 0 ? 0.84 : 1.18))));
     visibleCount = nextCnt;
-    viewEnd = Math.max(nextCnt, Math.min(series.length, Math.round(anchorIdx + (1 - frac) * nextCnt)));
+    viewEnd = Math.max(nextCnt, Math.min(maxEnd, Math.round(anchorIdx + (1 - frac) * nextCnt)));
     renderAll();
   };
   mainCanvas.addEventListener('wheel', handleWheel, { passive: false });
@@ -1316,7 +1369,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       const dx = x - panStartX;
       if (Math.abs(dx) > 4) panMoved = true;
       const step = (chartW - getPadL() - getPadR()) / Math.max(1, rng.len);
-      viewEnd = Math.max(rng.len, Math.min(series.length, panStartEnd - Math.round(dx / Math.max(1, step))));
+      viewEnd = Math.max(rng.len, Math.min(getMaxEnd(), panStartEnd - Math.round(dx / Math.max(1, step))));
     } else if (isBrushing && (activeTool === 'brush' || activeTool === 'highlighter')) {
       draftPts.push(pixelToDataPoint(x, y, rng));
     }
@@ -1569,4 +1622,19 @@ export function mountTradingViewWorkbench(container, stockPayload) {
 
   layoutSizes();
   renderAll();
+
+  // Immediately upgrade daily view to full 5-10Y history (up to 2,600 trading days) so users can freely zoom & pan back 5+ years!
+  if (series.length < 1300) {
+    apiGet(`/api/kline/${encodeURIComponent(code)}?tf=1d`).then(res => {
+      if (tf === '1d' && Array.isArray(res?.series) && res.series.length > series.length && document.body.contains(root)) {
+        const prevVisible = visibleCount;
+        const prevOffsetFromEnd = series.length - viewEnd;
+        series = res.series;
+        TF_SERIES_CACHE.set(`${code}_1d`, { series, notice: res.notice || '' });
+        visibleCount = prevVisible;
+        viewEnd = series.length - prevOffsetFromEnd;
+        renderAll();
+      }
+    }).catch(() => {});
+  }
 }

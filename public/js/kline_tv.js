@@ -3,7 +3,13 @@ import { apiGet, esc, fmtInt, fmtNum, showToast } from './state.js';
 const STORAGE_DRAW_PREFIX = 'sak_tv_drawings_v1_';
 const STORAGE_SPLIT_KEY = 'sak_tv_main_ratio_v1';
 
-const DRAW_COLORS = ['#38bdf8', '#fbbf24', '#fb7185', '#34d399', '#e2e8f0', '#c084fc'];
+// 20 curated colors in a 4x5 palette popup
+const DRAW_COLORS_20 = [
+  '#38bdf8', '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7',
+  '#ec4899', '#f43f5e', '#ef4444', '#f97316', '#f59e0b',
+  '#eab308', '#facc15', '#84cc16', '#22c55e', '#10b981',
+  '#14b8a6', '#06b6d4', '#e2e8f0', '#94a3b8', '#ffffff'
+];
 
 const TOOL_GROUPS = [
   {
@@ -13,14 +19,14 @@ const TOOL_GROUPS = [
     tools: [
       { id: 'trendline', name: '趨勢線', pts: 2 },
       { id: 'ray', name: '射線', pts: 2 },
-      { id: 'infoline', name: '資訊線', pts: 2 },
+      { id: 'infoline', name: '資訊線 (價差/震幅/天數)', pts: 2 },
       { id: 'extended', name: '延長線', pts: 2 },
-      { id: 'angle', name: '趨勢角度', pts: 2 },
       { id: 'hline', name: '水平線', pts: 1 },
       { id: 'hray', name: '水平射線', pts: 1 },
       { id: 'vline', name: '垂直線', pts: 1 },
       { id: 'cross', name: '固定十字線', pts: 1 },
-      { id: 'channel', name: '平行通道', pts: 3 }
+      { id: 'channel', name: '平行通道', pts: 3 },
+      { id: 'regression', name: '迴歸趨勢 (分析通道)', pts: 2 }
     ]
   },
   {
@@ -31,9 +37,9 @@ const TOOL_GROUPS = [
       { id: 'brush', name: '筆刷', pts: 0 },
       { id: 'highlighter', name: '螢光筆', pts: 0 },
       { id: 'arrow', name: '箭頭線', pts: 2 },
-      { id: 'arrowmark', name: '箭頭標記', pts: 2 },
-      { id: 'arrowup', name: '上箭頭', pts: 1 },
-      { id: 'arrowdown', name: '下箭頭', pts: 1 }
+      { id: 'arrowmark', name: '粗箭頭標記', pts: 2 },
+      { id: 'arrowup', name: '上箭頭標示', pts: 1 },
+      { id: 'arrowdown', name: '下箭頭標示', pts: 1 }
     ]
   },
   {
@@ -124,6 +130,60 @@ function calcBarStats(series, idx) {
   return { ...b, prevClose: ref, diff, diffPct, ampPct };
 }
 
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function daysBetweenDates(dateA, dateB) {
+  const d1 = new Date(`${String(dateA).slice(0, 10)}T00:00:00Z`);
+  const d2 = new Date(`${String(dateB).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return null;
+  return Math.abs(Math.round((d2 - d1) / 86400000));
+}
+
+// Compute linear regression channel over closing prices from idxA to idxB
+function computeLinearRegression(series, idxA, idxB) {
+  const i0 = Math.max(0, Math.min(idxA, idxB));
+  const i1 = Math.min(series.length - 1, Math.max(idxA, idxB));
+  const n = i1 - i0 + 1;
+  if (n < 2) return null;
+
+  let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+  for (let i = 0; i < n; i++) {
+    const y = series[i0 + i].close;
+    sumX += i; sumY += y; sumXY += i * y; sumXX += i * i;
+  }
+  const denom = n * sumXX - sumX * sumX;
+  const slope = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : 0;
+  const intercept = (sumY - slope * sumX) / n;
+
+  let sumSqErr = 0, sumYY = 0;
+  const meanY = sumY / n;
+  for (let i = 0; i < n; i++) {
+    const y = series[i0 + i].close;
+    const pred = intercept + slope * i;
+    sumSqErr += (y - pred) ** 2;
+    sumYY += (y - meanY) ** 2;
+  }
+  const stdDev = Math.sqrt(sumSqErr / n);
+  const r2 = sumYY > 0 ? Math.max(0, 1 - sumSqErr / sumYY) : 0;
+  return {
+    i0,
+    i1,
+    n,
+    midStart: intercept,
+    midEnd: intercept + slope * (n - 1),
+    band: stdDev * 2,
+    r2
+  };
+}
+
 export function mountTradingViewWorkbench(container, stockPayload) {
   if (!container || !stockPayload?.security) return;
 
@@ -134,25 +194,27 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   let series = (stockPayload.technical?.series || []).slice();
   TF_SERIES_CACHE.set(`${code}_1d`, { series, notice: null });
 
-  let overlay = 'ma'; // 'ma' | 'bb' | 'none'
+  // Individual main-pane indicator switches (users can toggle each ON/OFF freely!)
+  let indFlags = { ma5: true, ma20: true, ma60: true, bb: false };
   let subType = 'kd'; // 'kd' | 'macd' | 'rsi' | 'vol'
   let activeTool = 'cursor';
-  let activeColor = DRAW_COLORS[0];
+  let activeColor = DRAW_COLORS_20[0];
   let openFlyoutId = null;
+  let colorPaletteOpen = false;
   let isFullscreen = false;
   let mainRatio = loadMainRatio();
 
-  // TradingView-style scale & helper states
+  // Scale & helper states
   let scaleMode = 'normal'; // 'normal' | 'percent' | 'index100' | 'log'
   let autoScale = true;
   let invertScale = false;
-  let axisSide = 'right'; // 'right' | 'left'
+  let axisSide = 'right';
   let magnetOn = false;
   let hideDrawings = false;
   let lockDrawings = false;
-  let manualPriceBounds = null; // used when autoScale === false or user drags price axis
+  let manualPriceBounds = null;
 
-  // Viewport: [viewStart, viewEnd) indices in `series`
+  // Viewport & interaction states
   let visibleCount = Math.min(90, Math.max(20, series.length));
   let viewEnd = series.length;
   let hoverIdx = null;
@@ -160,9 +222,10 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   let hoverPane = 'main';
   let pinnedIdx = null;
 
-  // Drawing interaction & Undo/Redo stacks
+  // Drawing interaction, selection & Undo/Redo stacks
   let drawKey = `${code}_${tf}`;
   let drawings = loadDrawings(drawKey);
+  let selectedDrawingIdx = null;
   let redoStack = [];
   let draftPts = [];
   let isBrushing = false;
@@ -176,16 +239,16 @@ export function mountTradingViewWorkbench(container, stockPayload) {
 
   const AXIS_W = 68;
   const OUTER_PAD = 12;
-  const MAIN_PAD_T = 28;
+  const MAIN_PAD_T = 32;
   const MAIN_PAD_B = 12;
   const SUB_PAD_T = 28;
   const SUB_PAD_B = 22;
 
   let chartW = 800;
-  let mainH = 340;
+  let mainH = 350;
   let subH = 140;
   let lastRawBounds = { minP: 0, maxP: 100 };
-  let baseRefPrice = 1; // reference price for percent / index100 modes (leftmost visible bar's close)
+  let baseRefPrice = 1;
 
   function getPadL() { return axisSide === 'left' ? AXIS_W : OUTER_PAD; }
   function getPadR() { return axisSide === 'right' ? AXIS_W : OUTER_PAD; }
@@ -203,7 +266,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
           <span id="tv-notice" class="tv-notice"></span>
         </div>
         <div class="tv-tb-right">
-          <span class="tv-hint">滾輪縮放時間｜拖曳平移｜右鍵價格軸開座標選單</span>
+          <span class="tv-hint">點畫線可選取按 Del 刪除｜右鍵價格軸開座標選單</span>
           <button type="button" class="ghost-btn sm" id="tv-undo-top" title="復原上一筆畫線">↶ 復原</button>
           <button type="button" class="ghost-btn sm" id="tv-redo-top" title="重做下一筆畫線">↷ 重做</button>
           <button type="button" class="ghost-btn sm" id="tv-reset-btn" title="重設價格座標與視角 (Alt+R)">重設視角</button>
@@ -214,14 +277,14 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       <!-- Live OHLC Status Bar -->
       <div class="tv-ohlc-bar" id="tv-ohlc-bar"></div>
 
-      <!-- Main Area: Left Drawing Toolbar + Chart Column -->
+      <!-- Main Area: Enlarged Left Drawing Toolbar + Chart Column -->
       <div class="tv-body">
         <div class="tv-left-tools" id="tv-left-tools">
-          <button type="button" class="tv-tool-btn active" data-tool="cursor" title="十字游標 / 拖曳平移">✛</button>
+          <button type="button" class="tv-tool-btn active" data-tool="cursor" title="十字游標 / 拖曳平移 / 選取畫線">✛</button>
           ${TOOL_GROUPS.map(g => `
             <div class="tv-tool-group-wrap" data-group="${g.id}">
               <button type="button" class="tv-tool-btn tv-group-trigger" data-group-btn="${g.id}" title="${g.label}">
-                <span>${g.icon}</span><span class="tv-caret">▸</span>
+                <span class="tv-tool-glyph">${g.icon}</span><span class="tv-caret">▶</span>
               </button>
               <div class="tv-flyout hidden" data-flyout="${g.id}">
                 <div class="tv-flyout-title">${g.label}</div>
@@ -234,13 +297,26 @@ export function mountTradingViewWorkbench(container, stockPayload) {
           <button type="button" class="tv-tool-btn" data-tool="measure" title="測量尺（點兩點算價差/漲跌%/K棒數）">📏</button>
           <div class="tv-tool-sep"></div>
           <button type="button" class="tv-tool-btn" id="tv-magnet-btn" title="磁鐵模式：畫線自動吸附 K 棒開高低收">🧲</button>
-          <button type="button" class="tv-tool-btn" id="tv-lock-btn" title="鎖定繪圖（避免誤畫或清除）">🔓</button>
+          <button type="button" class="tv-tool-btn" id="tv-lock-btn" title="鎖定繪圖">🔓</button>
           <button type="button" class="tv-tool-btn" id="tv-eye-btn" title="隱藏／顯示所有繪圖">👁</button>
           <div class="tv-tool-sep"></div>
-          <div class="tv-color-col" id="tv-color-col">
-            ${DRAW_COLORS.map(c => `<button type="button" class="tv-color-dot ${c === activeColor ? 'active' : ''}" data-color="${c}" style="background:${c};" title="畫線顏色"></button>`).join('')}
+
+          <!-- Single Color Picker Button -> 20-Color Grid Popup -->
+          <div class="tv-tool-group-wrap">
+            <button type="button" class="tv-color-picker-btn" id="tv-color-btn" title="切換畫線顏色（共 20 色）">
+              <span class="tv-color-preview" id="tv-color-preview" style="background:${activeColor};"></span>
+              <span class="tv-caret">▶</span>
+            </button>
+            <div class="tv-color-popup hidden" id="tv-color-popup">
+              <div class="tv-flyout-title">選擇線圖顏色（20 色）</div>
+              <div class="tv-color-grid-20">
+                ${DRAW_COLORS_20.map(c => `<button type="button" class="tv-swatch ${c === activeColor ? 'active' : ''}" data-color="${c}" style="background:${c};" title="${c}"></button>`).join('')}
+              </div>
+            </div>
           </div>
+
           <div class="tv-tool-sep"></div>
+          <button type="button" class="tv-tool-btn" id="tv-del-sel-btn" title="刪除已選取的畫線 (Delete)">✂</button>
           <button type="button" class="tv-tool-btn" id="tv-clear-btn" title="清除本圖全部畫線" style="color:#fda4af;">🗑</button>
         </div>
 
@@ -248,17 +324,23 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         <div class="tv-chart-col" id="tv-chart-col">
           <!-- Main Candlestick Pane -->
           <div class="tv-pane tv-main-pane" id="tv-main-pane">
+            <!-- Individual Indicator Toggles inside Main Pane -->
             <div class="tv-pane-legend" id="tv-main-legend">
-              <span class="tv-legend-title">主圖指標：</span>
-              <select id="tv-overlay-sel" class="tv-inline-select">
-                <option value="ma" ${overlay === 'ma' ? 'selected' : ''}>均線 (5 / 20 / 60MA)</option>
-                <option value="bb" ${overlay === 'bb' ? 'selected' : ''}>布林通道 (20, 2)</option>
-                <option value="none" ${overlay === 'none' ? 'selected' : ''}>隱藏疊加指標</option>
-              </select>
+              <span class="tv-legend-title">主圖：</span>
+              <button type="button" class="tv-ind-chip ${indFlags.ma5 ? 'on' : ''}" data-ind="ma5" style="--chip-c:#38bdf8;">MA5</button>
+              <button type="button" class="tv-ind-chip ${indFlags.ma20 ? 'on' : ''}" data-ind="ma20" style="--chip-c:#fbbf24;">MA20</button>
+              <button type="button" class="tv-ind-chip ${indFlags.ma60 ? 'on' : ''}" data-ind="ma60" style="--chip-c:#c084fc;">MA60</button>
+              <button type="button" class="tv-ind-chip ${indFlags.bb ? 'on' : ''}" data-ind="bb" style="--chip-c:#a78bfa;">布林</button>
               <span id="tv-main-ind-vals" class="tv-ind-vals"></span>
             </div>
             <div id="tv-active-tool-pill" class="tv-active-tool-pill hidden"></div>
             <canvas id="tv-main-canvas"></canvas>
+
+            <!-- Drawing Context Menu (Right-click on a drawing to delete!) -->
+            <div id="tv-draw-menu" class="tv-scale-menu hidden" style="min-width:160px;">
+              <button type="button" class="tv-sm-item" id="tv-dm-delete" style="color:#fda4af;"><span>🗑 刪除此繪圖</span><kbd>Del</kbd></button>
+              <button type="button" class="tv-sm-item" id="tv-dm-cancel"><span>取消選取</span></button>
+            </div>
 
             <!-- TradingView-Style Price Scale Context Menu -->
             <div id="tv-scale-menu" class="tv-scale-menu hidden">
@@ -275,7 +357,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
               <button type="button" class="tv-sm-item" data-sm-act="axis-side"><span id="lbl-axis-side">將刻度移至左側</span></button>
             </div>
 
-            <!-- Click-to-inspect Candle Detail Card -->
+            <!-- Click-to-inspect Candle Detail Card (Now at TOP-LEFT!) -->
             <div id="tv-candle-card" class="tv-candle-card hidden"></div>
           </div>
 
@@ -301,7 +383,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         </div>
       </div>
 
-      <!-- Bottom Quick Range Bar + UTC+8 Clock + Scale Gear Button (TradingView Footer) -->
+      <!-- Bottom Quick Range Bar + UTC+8 Clock + Scale Gear Button -->
       <div class="tv-footer">
         <div class="tv-range-group">
           ${QUICK_RANGES.map(r => `<button type="button" class="tv-range-btn" data-range="${r.id}">${r.label}</button>`).join('')}
@@ -309,7 +391,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         <div class="tv-footer-right">
           <span id="tv-scale-badge" class="tv-scale-badge">常規</span>
           <span id="tv-clock" class="tv-clock"></span>
-          <button type="button" id="tv-scale-gear-btn" class="tv-gear-btn" title="價格座標設定（百分比/對數/基準100/翻轉/移至左側）">⚙</button>
+          <button type="button" id="tv-scale-gear-btn" class="tv-gear-btn" title="價格座標設定">⚙</button>
         </div>
       </div>
     </div>
@@ -329,16 +411,17 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   const candleCard = container.querySelector('#tv-candle-card');
   const activeToolPill = container.querySelector('#tv-active-tool-pill');
   const scaleMenu = container.querySelector('#tv-scale-menu');
+  const drawMenu = container.querySelector('#tv-draw-menu');
+  const colorPopup = container.querySelector('#tv-color-popup');
+  const colorPreview = container.querySelector('#tv-color-preview');
   const scaleBadge = container.querySelector('#tv-scale-badge');
   const clockEl = container.querySelector('#tv-clock');
   const mainLegend = container.querySelector('#tv-main-legend');
   const subLegend = container.querySelector('#tv-sub-legend');
 
-  // Update clock (Taiwan UTC+8)
   function updateClock() {
     if (!document.body.contains(clockEl)) return;
-    const tw = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(11, 19);
-    clockEl.textContent = `${tw} UTC+8`;
+    clockEl.textContent = `${new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(11, 19)} UTC+8`;
   }
   updateClock();
   const clockTimer = setInterval(() => {
@@ -355,17 +438,17 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   }
 
   function layoutSizes() {
-    const totalH = isFullscreen ? Math.max(420, window.innerHeight - 138) : 490;
+    const totalH = isFullscreen ? Math.max(420, window.innerHeight - 138) : 500;
     mainH = Math.round(totalH * mainRatio);
     subH = Math.max(100, totalH - mainH - 8);
     mainPane.style.height = `${mainH}px`;
     subPane.style.height = `${subH}px`;
     chartW = Math.max(300, Math.floor(chartCol.clientWidth || 780));
 
-    // Move legend position cleanly when price axis is on the left
     const legendLeft = axisSide === 'left' ? AXIS_W + 8 : 10;
     mainLegend.style.left = `${legendLeft}px`;
     subLegend.style.left = `${legendLeft}px`;
+    candleCard.style.left = `${legendLeft}px`;
 
     const dpr = window.devicePixelRatio || 1;
     for (const [cv, h] of [[mainCanvas, mainH], [subCanvas, subH]]) {
@@ -377,7 +460,6 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     }
   }
 
-  // Price transformation supporting Normal / Log / Percent / Index100 + Invert Scale!
   function transformPrice(p) {
     if (scaleMode === 'log') return Math.log(Math.max(1e-4, p));
     if (scaleMode === 'percent') return baseRefPrice > 0 ? ((p / baseRefPrice) - 1) * 100 : 0;
@@ -459,37 +541,93 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const idx = idxForX(x, rng);
     const clampedY = Math.max(MAIN_PAD_T, Math.min(mainH - MAIN_PAD_B, y));
     let price = priceForY(clampedY);
-
-    // Magnet mode: snap cleanly to nearest OHLC of the bar under cursor!
     if (magnetOn && series[idx]) {
       const b = series[idx];
       const candidates = [b.open, b.high, b.low, b.close].filter(v => v != null && Number.isFinite(v));
-      let best = price;
-      let bestDist = Infinity;
+      let best = price, bestDist = Infinity;
       for (const c of candidates) {
         const d = Math.abs(yForPrice(c) - clampedY);
         if (d < bestDist) { bestDist = d; best = c; }
       }
       price = best;
     }
-
     return { date: series[idx]?.date || '', idx, price: Number(price.toFixed(2)) };
   }
 
-  function drawArrowHead(ctx, x1, y1, x2, y2, size = 10, color = '#38bdf8') {
+  function drawArrowHead(ctx, x1, y1, x2, y2, size = 12, color = '#38bdf8') {
     const ang = Math.atan2(y2 - y1, x2 - x1);
     ctx.save();
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(x2, y2);
-    ctx.lineTo(x2 - size * Math.cos(ang - Math.PI / 6), y2 - size * Math.sin(ang - Math.PI / 6));
-    ctx.lineTo(x2 - size * Math.cos(ang + Math.PI / 6), y2 - size * Math.sin(ang + Math.PI / 6));
+    ctx.lineTo(x2 - size * Math.cos(ang - Math.PI / 5.5), y2 - size * Math.sin(ang - Math.PI / 5.5));
+    ctx.lineTo(x2 - size * Math.cos(ang + Math.PI / 5.5), y2 - size * Math.sin(ang + Math.PI / 5.5));
     ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  function renderSingleDrawing(ctx, d, rng, isDraft = false) {
+  // Hit-testing so ANY drawn object can be clicked, selected, and deleted!
+  function hitTestDrawing(mx, my, rng) {
+    const HIT_TOL = 10;
+    for (let i = drawings.length - 1; i >= 0; i--) {
+      const d = drawings[i];
+      const pts = (d.points || []).map(p => pointToPixel(p, rng)).filter(Boolean);
+      if (!pts.length) continue;
+      const p0 = pts[0], p1 = pts[1];
+
+      if (d.type === 'hline' || d.type === 'hray') {
+        const startX = d.type === 'hline' ? getPadL() : p0.x;
+        if (Math.abs(my - p0.y) <= HIT_TOL && mx >= startX - HIT_TOL && mx <= chartW - getPadR()) return i;
+      } else if (d.type === 'vline') {
+        if (Math.abs(mx - p0.x) <= HIT_TOL) return i;
+      } else if (d.type === 'cross') {
+        if (Math.abs(mx - p0.x) <= HIT_TOL || Math.abs(my - p0.y) <= HIT_TOL) return i;
+      } else if (d.type === 'regression' && p1) {
+        const reg = computeLinearRegression(series, p0.idx, p1.idx);
+        if (reg) {
+          const x0 = xForIdx(reg.i0, rng), x1 = xForIdx(reg.i1, rng);
+          const u0 = yForPrice(reg.midStart + reg.band), u1 = yForPrice(reg.midEnd + reg.band);
+          const l0 = yForPrice(reg.midStart - reg.band), l1 = yForPrice(reg.midEnd - reg.band);
+          if (distToSegment(mx, my, x0, u0, x1, u1) <= HIT_TOL || distToSegment(mx, my, x0, l0, x1, l1) <= HIT_TOL) return i;
+          if (mx >= x0 && mx <= x1) {
+            const frac = (mx - x0) / Math.max(1, x1 - x0);
+            const topY = Math.min(u0 + frac * (u1 - u0), l0 + frac * (l1 - l0));
+            const botY = Math.max(u0 + frac * (u1 - u0), l0 + frac * (l1 - l0));
+            if (my >= topY && my <= botY) return i;
+          }
+        }
+      } else if (d.type === 'brush' || d.type === 'highlighter' || d.type === 'polyline') {
+        for (let k = 0; k < pts.length - 1; k++) {
+          if (distToSegment(mx, my, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) <= HIT_TOL) return i;
+        }
+      } else if ((d.type === 'rect' || d.type === 'measure' || d.type === 'ellipse') && p1) {
+        const minX = Math.min(p0.x, p1.x) - 6, maxX = Math.max(p0.x, p1.x) + 6;
+        const minY = Math.min(p0.y, p1.y) - 6, maxY = Math.max(p0.y, p1.y) + 6;
+        if (mx >= minX && mx <= maxX && my >= minY && my <= maxY) return i;
+      } else if (d.type === 'circle' && p1) {
+        const rad = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        if (Math.abs(Math.hypot(mx - p0.x, my - p0.y) - rad) <= HIT_TOL + 4) return i;
+      } else if (d.type === 'arrowup' || d.type === 'arrowdown' || d.type === 'text' || d.type === 'note' || d.type === 'pricenote') {
+        if (Math.hypot(mx - p0.x, my - (p0.y - 8)) <= 28) return i;
+      } else if (p1) {
+        if (distToSegment(mx, my, p0.x, p0.y, p1.x, p1.y) <= HIT_TOL) return i;
+        if (d.type === 'ray' || d.type === 'extended') {
+          const dx = p1.x - p0.x, dy = p1.y - p0.y;
+          const scale = Math.max(chartW, mainH) * 2 / (Math.hypot(dx, dy) || 1);
+          const ax = d.type === 'extended' ? p0.x - dx * scale : p0.x;
+          const ay = d.type === 'extended' ? p0.y - dy * scale : p0.y;
+          if (distToSegment(mx, my, ax, ay, p1.x + dx * scale, p1.y + dy * scale) <= HIT_TOL) return i;
+        }
+        if (pts[2]) {
+          if (distToSegment(mx, my, p1.x, p1.y, pts[2].x, pts[2].y) <= HIT_TOL || distToSegment(mx, my, pts[2].x, pts[2].y, p0.x, p0.y) <= HIT_TOL) return i;
+        }
+      }
+    }
+    return null;
+  }
+
+  function renderSingleDrawing(ctx, d, rng, isDraft = false, isSelected = false) {
     const pts = (d.points || []).map(p => pointToPixel(p, rng)).filter(Boolean);
     if (!pts.length) return;
     const color = d.type === 'measure' ? '#38bdf8' : (d.color || '#38bdf8');
@@ -497,34 +635,104 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = d.type === 'highlighter' ? 12 : 2;
-    ctx.globalAlpha = d.type === 'highlighter' ? 0.32 : (isDraft ? 0.8 : 0.95);
+    ctx.lineWidth = d.type === 'highlighter' ? 12 : (isSelected ? 3.2 : 2.2);
+    ctx.globalAlpha = d.type === 'highlighter' ? 0.34 : (isDraft ? 0.8 : 0.96);
     if (isDraft) ctx.setLineDash([5, 4]);
+    if (isSelected) { ctx.shadowColor = '#f8fafc'; ctx.shadowBlur = 8; }
 
-    const p0 = pts[0];
-    const p1 = pts[1];
+    const p0 = pts[0], p1 = pts[1];
 
-    if (d.type === 'measure' && p1) {
+    if (d.type === 'regression' && p1) {
+      // Exact TradingView-style Regression Trend Channel (upper blue fill, lower red fill, red dashed midline, solid blue outer borders!)
+      const reg = computeLinearRegression(series, p0.idx, p1.idx);
+      if (reg) {
+        const x0 = xForIdx(reg.i0, rng), x1 = xForIdx(reg.i1, rng);
+        const ym0 = yForPrice(reg.midStart), ym1 = yForPrice(reg.midEnd);
+        const yu0 = yForPrice(reg.midStart + reg.band), yu1 = yForPrice(reg.midEnd + reg.band);
+        const yl0 = yForPrice(reg.midStart - reg.band), yl1 = yForPrice(reg.midEnd - reg.band);
+
+        // Upper translucent blue band
+        ctx.save();
+        ctx.globalAlpha = 0.16;
+        ctx.fillStyle = '#3b82f6';
+        ctx.beginPath(); ctx.moveTo(x0, yu0); ctx.lineTo(x1, yu1); ctx.lineTo(x1, ym1); ctx.lineTo(x0, ym0); ctx.closePath(); ctx.fill();
+        // Lower translucent rose-red band
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath(); ctx.moveTo(x0, ym0); ctx.lineTo(x1, ym1); ctx.lineTo(x1, yl1); ctx.lineTo(x0, yl0); ctx.closePath(); ctx.fill();
+        ctx.restore();
+
+        // Outer solid blue borders
+        ctx.strokeStyle = isSelected ? '#93c5fd' : '#3b82f6';
+        ctx.lineWidth = isSelected ? 2.6 : 1.7;
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(x0, yu0); ctx.lineTo(x1, yu1); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x0, yl0); ctx.lineTo(x1, yl1); ctx.stroke();
+
+        // Center dashed red regression line
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(x0, ym0); ctx.lineTo(x1, ym1); ctx.stroke();
+        ctx.setLineDash([]);
+
+        // R² badge
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 11px Consolas, monospace';
+        ctx.fillText(`迴歸 R²=${reg.r2.toFixed(2)} (${reg.n}根)`, Math.min(x0, x1) + 4, Math.min(yu0, yu1) - 6);
+      }
+    } else if (d.type === 'infoline' && p1) {
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      const diff = p1.price - p0.price;
+      const pct = p0.price > 0 ? (diff / p0.price) * 100 : 0;
+      const i0 = Math.min(p0.idx, p1.idx), i1 = Math.max(p0.idx, p1.idx);
+      let hi = -Infinity, lo = Infinity;
+      for (let k = i0; k <= i1; k++) {
+        if (series[k]) {
+          if (series[k].high > hi) hi = series[k].high;
+          if (series[k].low < lo) lo = series[k].low;
+        }
+      }
+      const ampPts = Number.isFinite(hi - lo) ? (hi - lo) : Math.abs(diff);
+      const ampPct = lo > 0 && Number.isFinite(lo) ? (ampPts / lo) * 100 : Math.abs(pct);
+      const barsDiff = Math.abs(p1.idx - p0.idx);
+      const calDays = daysBetweenDates(series[i0]?.date, series[i1]?.date);
+      const timeTxt = calDays != null ? `${calDays} 日 (${barsDiff} 根)` : `${barsDiff} 根`;
+      const lines = [
+        `價差：${diff >= 0 ? '+' : ''}${diff.toFixed(2)} 點 (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`,
+        `震幅：${ampPts.toFixed(2)} 點 (${ampPct.toFixed(2)}%)`,
+        `時間：${timeTxt}`
+      ];
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+      ctx.font = 'bold 11.5px "Microsoft JhengHei", sans-serif';
+      const maxTw = Math.max(...lines.map(l => ctx.measureText(l).width)) + 16;
+      const boxH = lines.length * 17 + 8;
+      const lx = Math.max(padL, Math.min(chartW - padR - maxTw, (p0.x + p1.x) / 2 - maxTw / 2));
+      const ly = Math.max(MAIN_PAD_T, Math.min(p0.y, p1.y) - boxH - 8);
+      ctx.fillStyle = 'rgba(15,23,42,0.95)';
+      ctx.fillRect(lx, ly, maxTw, boxH);
+      ctx.strokeRect(lx, ly, maxTw, boxH);
+      ctx.fillStyle = '#f8fafc';
+      lines.forEach((l, li) => ctx.fillText(l, lx + 8, ly + 17 + li * 17));
+    } else if (d.type === 'measure' && p1) {
       const rx = Math.min(p0.x, p1.x), ry = Math.min(p0.y, p1.y);
       const rw = Math.abs(p1.x - p0.x), rh = Math.abs(p1.y - p0.y);
       const diff = p1.price - p0.price;
       const pct = p0.price > 0 ? (diff / p0.price) * 100 : 0;
       const barsDiff = Math.abs(p1.idx - p0.idx);
+      const calDays = daysBetweenDates(series[Math.min(p0.idx, p1.idx)]?.date, series[Math.max(p0.idx, p1.idx)]?.date);
       const boxCol = diff >= 0 ? '#fb7185' : '#34d399';
       ctx.fillStyle = diff >= 0 ? 'rgba(251,113,133,0.16)' : 'rgba(52,211,153,0.16)';
       ctx.strokeStyle = boxCol;
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeRect(rx, ry, rw, rh);
-      const label = `${diff >= 0 ? '+' : ''}${diff.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)｜${barsDiff} 根K棒`;
-      ctx.setLineDash([]);
+      ctx.fillRect(rx, ry, rw, rh); ctx.strokeRect(rx, ry, rw, rh);
+      const label = `${diff >= 0 ? '+' : ''}${diff.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)｜${calDays ?? 0}日 / ${barsDiff}根`;
+      ctx.setLineDash([]); ctx.shadowBlur = 0;
       ctx.font = 'bold 11.5px "Microsoft JhengHei", sans-serif';
       const tw = ctx.measureText(label).width + 14;
       const lx = Math.max(padL, Math.min(chartW - padR - tw, rx + rw / 2 - tw / 2));
       const ly = ry > 36 ? ry - 26 : ry + rh + 6;
-      ctx.fillStyle = boxCol;
-      ctx.fillRect(lx, ly, tw, 21);
-      ctx.fillStyle = '#090e1a';
-      ctx.fillText(label, lx + 7, ly + 15);
+      ctx.fillStyle = boxCol; ctx.fillRect(lx, ly, tw, 21);
+      ctx.fillStyle = '#090e1a'; ctx.fillText(label, lx + 7, ly + 15);
     } else if (d.type === 'brush' || d.type === 'highlighter' || d.type === 'polyline') {
       ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(p0.x, p0.y);
@@ -540,31 +748,14 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       const dx = p1.x - p0.x, dy = p1.y - p0.y;
       const scale = Math.max(chartW, mainH) * 2 / (Math.hypot(dx, dy) || 1);
       ctx.beginPath(); ctx.moveTo(p0.x - dx * scale, p0.y - dy * scale); ctx.lineTo(p1.x + dx * scale, p1.y + dy * scale); ctx.stroke();
-    } else if (d.type === 'infoline' && p1) {
-      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-      const diff = p1.price - p0.price;
-      const pct = p0.price > 0 ? (diff / p0.price) * 100 : 0;
-      const label = `${diff >= 0 ? '+' : ''}${diff.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) / ${Math.abs(p1.idx - p0.idx)}根`;
-      ctx.setLineDash([]);
-      ctx.font = 'bold 11.5px "Microsoft JhengHei", sans-serif';
-      const tw = ctx.measureText(label).width + 12;
-      const lx = (p0.x + p1.x) / 2 - tw / 2, ly = Math.min(p0.y, p1.y) - 24;
-      ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(lx, ly, tw, 20); ctx.strokeRect(lx, ly, tw, 20);
-      ctx.fillStyle = '#f8fafc'; ctx.fillText(label, lx + 6, ly + 14);
-    } else if (d.type === 'angle' && p1) {
-      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-      ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p0.x + 80, p0.y); ctx.stroke();
-      const deg = (-Math.atan2(p1.y - p0.y, p1.x - p0.x) * 180 / Math.PI).toFixed(1);
-      ctx.setLineDash([]); ctx.font = 'bold 11.5px Consolas, monospace';
-      ctx.fillText(`${deg}°`, p0.x + 42, p0.y - 8);
     } else if (d.type === 'hline') {
       ctx.beginPath(); ctx.moveTo(padL, p0.y); ctx.lineTo(chartW - padR, p0.y); ctx.stroke();
-      ctx.setLineDash([]); ctx.fillStyle = color; ctx.fillRect(axX, p0.y - 9, AXIS_W - 2, 18);
+      ctx.setLineDash([]); ctx.shadowBlur = 0; ctx.fillStyle = color; ctx.fillRect(axX, p0.y - 9, AXIS_W - 2, 18);
       ctx.fillStyle = '#090e1a'; ctx.font = 'bold 11px Consolas, monospace';
       ctx.fillText(formatAxisLabel(p0.price), axX + 5, p0.y + 4);
     } else if (d.type === 'hray') {
       ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(chartW - padR, p0.y); ctx.stroke();
-      ctx.setLineDash([]); ctx.fillStyle = color; ctx.fillRect(axX, p0.y - 9, AXIS_W - 2, 18);
+      ctx.setLineDash([]); ctx.shadowBlur = 0; ctx.fillStyle = color; ctx.fillRect(axX, p0.y - 9, AXIS_W - 2, 18);
       ctx.fillStyle = '#090e1a'; ctx.font = 'bold 11px Consolas, monospace';
       ctx.fillText(formatAxisLabel(p0.price), axX + 5, p0.y + 4);
     } else if (d.type === 'vline') {
@@ -584,44 +775,52 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p1.x, p1.y + offY); ctx.lineTo(p0.x, p0.y + offY); ctx.closePath(); ctx.fill();
       }
     } else if ((d.type === 'arrow' || d.type === 'arrowmark') && p1) {
-      ctx.lineWidth = d.type === 'arrowmark' ? 3 : 2;
+      ctx.lineWidth = d.type === 'arrowmark' ? 4 : 2.6;
       ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-      drawArrowHead(ctx, p0.x, p0.y, p1.x, p1.y, d.type === 'arrowmark' ? 13 : 10, color);
+      drawArrowHead(ctx, p0.x, p0.y, p1.x, p1.y, d.type === 'arrowmark' ? 16 : 13, color);
     } else if (d.type === 'arrowup') {
-      ctx.font = 'bold 22px sans-serif'; ctx.fillText('▲', p0.x - 10, p0.y + 8);
+      ctx.font = 'bold 26px sans-serif'; ctx.fillText('▲', p0.x - 13, p0.y + 10);
     } else if (d.type === 'arrowdown') {
-      ctx.font = 'bold 22px sans-serif'; ctx.fillText('▼', p0.x - 10, p0.y + 8);
+      ctx.font = 'bold 26px sans-serif'; ctx.fillText('▼', p0.x - 13, p0.y + 10);
     } else if (d.type === 'rect' && p1) {
       const rx = Math.min(p0.x, p1.x), ry = Math.min(p0.y, p1.y);
       ctx.globalAlpha = 0.15; ctx.fillRect(rx, ry, Math.abs(p1.x - p0.x), Math.abs(p1.y - p0.y));
-      ctx.globalAlpha = isDraft ? 0.8 : 0.95; ctx.strokeRect(rx, ry, Math.abs(p1.x - p0.x), Math.abs(p1.y - p0.y));
+      ctx.globalAlpha = isDraft ? 0.8 : 0.96; ctx.strokeRect(rx, ry, Math.abs(p1.x - p0.x), Math.abs(p1.y - p0.y));
     } else if (d.type === 'circle' && p1) {
       const rad = Math.hypot(p1.x - p0.x, p1.y - p0.y);
       ctx.beginPath(); ctx.arc(p0.x, p0.y, rad, 0, Math.PI * 2);
-      ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = isDraft ? 0.8 : 0.95; ctx.stroke();
+      ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = isDraft ? 0.8 : 0.96; ctx.stroke();
     } else if (d.type === 'ellipse' && p1) {
       ctx.beginPath();
       ctx.ellipse((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, Math.max(2, Math.abs(p1.x - p0.x) / 2), Math.max(2, Math.abs(p1.y - p0.y) / 2), 0, 0, Math.PI * 2);
-      ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = isDraft ? 0.8 : 0.95; ctx.stroke();
+      ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = isDraft ? 0.8 : 0.96; ctx.stroke();
     } else if (d.type === 'triangle' && p1) {
       ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
       if (pts[2]) ctx.lineTo(pts[2].x, pts[2].y);
-      ctx.closePath(); ctx.globalAlpha = 0.14; ctx.fill(); ctx.globalAlpha = isDraft ? 0.8 : 0.95; ctx.stroke();
+      ctx.closePath(); ctx.globalAlpha = 0.14; ctx.fill(); ctx.globalAlpha = isDraft ? 0.8 : 0.96; ctx.stroke();
     } else if (d.type === 'text') {
-      ctx.font = 'bold 13.5px "Microsoft JhengHei", sans-serif';
+      ctx.font = 'bold 14px "Microsoft JhengHei", sans-serif';
       ctx.fillText(d.text || '註記', p0.x, p0.y);
     } else if (d.type === 'note' || d.type === 'pricenote') {
       const msg = d.type === 'pricenote' ? `${formatPrice(p0.price)}｜${d.text || '價格筆記'}` : (d.text || '筆記');
       ctx.font = 'bold 12px "Microsoft JhengHei", sans-serif';
       const tw = ctx.measureText(msg).width + 14;
-      ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(p0.x, p0.y - 24, tw, 24); ctx.strokeRect(p0.x, p0.y - 24, tw, 24);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(15,23,42,0.94)'; ctx.fillRect(p0.x, p0.y - 24, tw, 24); ctx.strokeRect(p0.x, p0.y - 24, tw, 24);
       ctx.fillStyle = '#f8fafc'; ctx.fillText(msg, p0.x + 7, p0.y - 8);
       if (d.type === 'pricenote') { ctx.beginPath(); ctx.arc(p0.x, p0.y, 4, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
     }
 
+    // Highlight selected anchor dots clearly
     if (d.type !== 'brush' && d.type !== 'highlighter' && d.type !== 'measure') {
-      ctx.setLineDash([]); ctx.globalAlpha = 1;
-      for (const pt of pts) { ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
+      ctx.setLineDash([]); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+      for (const pt of pts) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, isSelected ? 5.5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = isSelected ? '#ffffff' : color;
+        ctx.fill();
+        if (isSelected) { ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke(); }
+      }
     }
     ctx.restore();
   }
@@ -644,13 +843,12 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       <span>量 <strong>${fmtInt(st.volumeLots)} 張</strong></span>
     `;
 
-    if (overlay === 'ma') {
-      mainIndVals.innerHTML = `<span style="color:#38bdf8;">MA5 ${formatPrice(st.ma5)}</span> <span style="color:#fbbf24;">MA20 ${formatPrice(st.ma20)}</span> <span style="color:#c084fc;">MA60 ${formatPrice(st.ma60)}</span>`;
-    } else if (overlay === 'bb') {
-      mainIndVals.innerHTML = `<span style="color:#a78bfa;">上軌 ${formatPrice(st.bbUpper)}</span> <span style="color:#fbbf24;">中軌 ${formatPrice(st.ma20)}</span> <span style="color:#a78bfa;">下軌 ${formatPrice(st.bbLower)}</span>`;
-    } else {
-      mainIndVals.innerHTML = '';
-    }
+    const parts = [];
+    if (indFlags.ma5) parts.push(`<span style="color:#38bdf8;">MA5 ${formatPrice(st.ma5)}</span>`);
+    if (indFlags.ma20) parts.push(`<span style="color:#fbbf24;">MA20 ${formatPrice(st.ma20)}</span>`);
+    if (indFlags.ma60) parts.push(`<span style="color:#c084fc;">MA60 ${formatPrice(st.ma60)}</span>`);
+    if (indFlags.bb) parts.push(`<span style="color:#a78bfa;">BB ${formatPrice(st.bbUpper)} / ${formatPrice(st.bbLower)}</span>`);
+    mainIndVals.innerHTML = parts.join(' ');
 
     if (subType === 'kd') subIndVals.innerHTML = `<span style="color:#38bdf8;">K ${fmtNum(st.k, 1, '—')}</span> <span style="color:#fbbf24;">D ${fmtNum(st.d, 1, '—')}</span>`;
     else if (subType === 'rsi') subIndVals.innerHTML = `<span style="color:#f472b6;">RSI14 ${fmtNum(st.rsi14, 1, '—')}</span>`;
@@ -698,10 +896,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     `;
     candleCard.classList.remove('hidden');
     candleCard.querySelector('#tv-cc-close')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      pinnedIdx = null;
-      candleCard.classList.add('hidden');
-      renderAll();
+      e.stopPropagation(); pinnedIdx = null; candleCard.classList.add('hidden'); renderAll();
     });
   }
 
@@ -717,7 +912,6 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const step = plotW / Math.max(1, rng.len);
     const candleW = Math.max(2, Math.min(13, step * 0.68));
 
-    // ---- 1. Main Canvas ----
     const ctx = mainCanvas.getContext('2d');
     ctx.clearRect(0, 0, chartW, mainH);
 
@@ -728,14 +922,13 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         const b = series[i];
         if (b.low < minP) minP = b.low;
         if (b.high > maxP) maxP = b.high;
-        if (overlay === 'bb') {
+        if (indFlags.bb) {
           if (b.bbLower != null && b.bbLower < minP) minP = b.bbLower;
           if (b.bbUpper != null && b.bbUpper > maxP) maxP = b.bbUpper;
-        } else if (overlay === 'ma') {
-          for (const k of ['ma5', 'ma20', 'ma60']) {
-            if (b[k] != null) { if (b[k] < minP) minP = b[k]; if (b[k] > maxP) maxP = b[k]; }
-          }
         }
+        if (indFlags.ma5 && b.ma5 != null) { if (b.ma5 < minP) minP = b.ma5; if (b.ma5 > maxP) maxP = b.ma5; }
+        if (indFlags.ma20 && b.ma20 != null) { if (b.ma20 < minP) minP = b.ma20; if (b.ma20 > maxP) maxP = b.ma20; }
+        if (indFlags.ma60 && b.ma60 != null) { if (b.ma60 < minP) minP = b.ma60; if (b.ma60 > maxP) maxP = b.ma60; }
       }
       const padP = (maxP - minP) * 0.08 || 1;
       lastRawBounds = { minP: Math.max(0.01, minP - padP), maxP: maxP + padP };
@@ -743,8 +936,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       lastRawBounds = manualPriceBounds;
     }
 
-    // Gridlines & Price Axis
-    ctx.strokeStyle = '#1e293b';
+    // Subtle gridlines & Price Axis
+    ctx.strokeStyle = 'rgba(30,41,59,0.7)';
     ctx.lineWidth = 1;
     ctx.fillStyle = '#94a3b8';
     ctx.font = '11px Consolas, monospace';
@@ -767,19 +960,19 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       ctx.beginPath(); ctx.moveTo(xc, yH); ctx.lineTo(xc, yL); ctx.stroke();
       ctx.fillRect(xc - candleW / 2, Math.min(yO, yC), candleW, Math.max(1.5, Math.abs(yC - yO)));
       if (i === pinnedIdx) {
-        ctx.fillStyle = 'rgba(56,189,248,0.12)';
+        ctx.fillStyle = 'rgba(56,189,248,0.1)';
         ctx.fillRect(xc - step / 2, MAIN_PAD_T, step, mainH - MAIN_PAD_T - MAIN_PAD_B);
       }
     }
 
-    // Latest price badge on price axis (TradingView signature green/red tag!)
+    // Latest price badge on price axis
     const lastBar = series[series.length - 1];
     if (lastBar) {
       const ly = yForPrice(lastBar.close);
       if (ly >= MAIN_PAD_T && ly <= mainH - MAIN_PAD_B) {
         const lCol = lastBar.close >= lastBar.open ? '#fb7185' : '#34d399';
         ctx.save();
-        ctx.strokeStyle = lCol; ctx.setLineDash([2, 3]); ctx.globalAlpha = 0.55;
+        ctx.strokeStyle = lCol; ctx.setLineDash([2, 3]); ctx.globalAlpha = 0.45;
         ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(chartW - padR, ly); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 1;
         ctx.fillStyle = lCol; ctx.fillRect(axX, ly - 9, AXIS_W - 2, 18);
@@ -789,7 +982,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       }
     }
 
-    // Overlay lines
+    // Individual togglable overlay indicators
     const drawOverlay = (key, color, dashed = false) => {
       ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.6;
       if (dashed) ctx.setLineDash([4, 3]);
@@ -801,12 +994,18 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       }
       ctx.stroke(); ctx.restore();
     };
-    if (overlay === 'ma') { drawOverlay('ma5', '#38bdf8'); drawOverlay('ma20', '#fbbf24'); drawOverlay('ma60', '#c084fc'); }
-    else if (overlay === 'bb') { drawOverlay('bbUpper', '#a78bfa', true); drawOverlay('ma20', '#fbbf24'); drawOverlay('bbLower', '#a78bfa', true); }
+    if (indFlags.ma5) drawOverlay('ma5', '#38bdf8');
+    if (indFlags.ma20) drawOverlay('ma20', '#fbbf24');
+    if (indFlags.ma60) drawOverlay('ma60', '#c084fc');
+    if (indFlags.bb) {
+      drawOverlay('bbUpper', '#a78bfa', true);
+      if (!indFlags.ma20) drawOverlay('ma20', '#fbbf24', true);
+      drawOverlay('bbLower', '#a78bfa', true);
+    }
 
-    // Persisted drawings (respect eye hide toggle)
+    // Persisted drawings
     if (!hideDrawings) {
-      for (const d of drawings) renderSingleDrawing(ctx, d, rng, false);
+      drawings.forEach((d, idx) => renderSingleDrawing(ctx, d, rng, false, idx === selectedDrawingIdx));
     }
 
     // Draft preview
@@ -815,14 +1014,14 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       if (hoverIdx != null && hoverY != null && activeTool !== 'brush' && activeTool !== 'highlighter') {
         previewPts.push(pixelToDataPoint(xForIdx(hoverIdx, rng), hoverY, rng));
       }
-      renderSingleDrawing(ctx, { type: activeTool, color: activeColor, points: previewPts }, rng, true);
+      renderSingleDrawing(ctx, { type: activeTool, color: activeColor, points: previewPts }, rng, true, false);
     }
 
-    // Crosshair on Main Canvas
+    // Subtle Crosshair (very faint 0.18 opacity so it never interferes with reading!)
     if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
       const hx = xForIdx(hoverIdx, rng);
       ctx.save();
-      ctx.strokeStyle = 'rgba(226,232,240,0.45)'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(226,232,240,0.18)'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(hx, MAIN_PAD_T); ctx.lineTo(hx, mainH - MAIN_PAD_B); ctx.stroke();
       if (hoverPane === 'main' && hoverY != null && hoverY >= MAIN_PAD_T && hoverY <= mainH - MAIN_PAD_B) {
         ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(chartW - padR, hoverY); ctx.stroke();
@@ -833,7 +1032,6 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       ctx.restore();
     }
 
-    // Price axis separator border
     const sepX = axisSide === 'left' ? AXIS_W : chartW - AXIS_W;
     ctx.strokeStyle = '#23304f';
     ctx.beginPath(); ctx.moveTo(sepX, 0); ctx.lineTo(sepX, mainH); ctx.stroke();
@@ -906,7 +1104,6 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       sctx.fillText(fmtInt(maxV), axX + 6, SUB_PAD_T + 10);
     }
 
-    // X-axis date ticks
     sctx.fillStyle = '#94a3b8'; sctx.font = '10.5px Consolas, monospace';
     const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 120)));
     for (let t = 0; t < labelCount; t++) {
@@ -920,7 +1117,7 @@ export function mountTradingViewWorkbench(container, stockPayload) {
 
     if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
       const hx = xForIdx(hoverIdx, rng);
-      sctx.save(); sctx.strokeStyle = 'rgba(226,232,240,0.45)'; sctx.setLineDash([4, 4]);
+      sctx.save(); sctx.strokeStyle = 'rgba(226,232,240,0.18)'; sctx.setLineDash([4, 4]);
       sctx.beginPath(); sctx.moveTo(hx, 0); sctx.lineTo(hx, subH - SUB_PAD_B); sctx.stroke();
       sctx.setLineDash([]);
       const dtTxt = String(series[hoverIdx]?.date || '').slice(tf.endsWith('m') ? 5 : 0);
@@ -936,6 +1133,21 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     sctx.beginPath(); sctx.moveTo(sepX, 0); sctx.lineTo(sepX, subH); sctx.stroke();
   }
 
+  function deleteSelectedDrawing() {
+    if (selectedDrawingIdx == null || selectedDrawingIdx < 0 || selectedDrawingIdx >= drawings.length) {
+      showToast('請先點擊圖上的某條畫線，再按 Delete 或 ✂ 刪除');
+      return;
+    }
+    if (lockDrawings) { showToast('目前已鎖定繪圖，請先解鎖'); return; }
+    const [removed] = drawings.splice(selectedDrawingIdx, 1);
+    redoStack.push(removed);
+    selectedDrawingIdx = null;
+    saveDrawings(drawKey, drawings.filter(d => d.type !== 'measure'));
+    drawMenu.classList.add('hidden');
+    showToast('已刪除選取的繪圖');
+    renderAll();
+  }
+
   function setTool(toolId) {
     if (lockDrawings && toolId !== 'cursor' && toolId !== 'measure') {
       showToast('目前已鎖定繪圖，請先點左側鎖頭解鎖');
@@ -945,6 +1157,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     draftPts = [];
     isBrushing = false;
     openFlyoutId = null;
+    colorPaletteOpen = false;
+    colorPopup.classList.add('hidden');
     root.querySelectorAll('.tv-flyout').forEach(f => f.classList.add('hidden'));
     root.querySelectorAll('.tv-tool-btn[data-tool], .tv-group-trigger').forEach(b => b.classList.remove('active'));
     if (toolId === 'cursor') {
@@ -953,13 +1167,13 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       mainCanvas.style.cursor = 'crosshair';
     } else if (toolId === 'measure') {
       root.querySelector('[data-tool="measure"]')?.classList.add('active');
-      activeToolPill.textContent = '測量尺模式：點選兩根 K 棒量測價差／漲跌%／根數（Esc 退出）';
+      activeToolPill.textContent = '測量尺模式：點兩根 K 棒量測（Esc 退出）';
       activeToolPill.classList.remove('hidden');
       mainCanvas.style.cursor = 'crosshair';
     } else {
       const grp = TOOL_GROUPS.find(g => g.tools.some(t => t.id === toolId));
       if (grp) root.querySelector(`[data-group-btn="${grp.id}"]`)?.classList.add('active');
-      activeToolPill.textContent = `繪圖中：${TOOL_META[toolId]?.name || toolId}（點圖繪製，按 Esc 切回游標）`;
+      activeToolPill.textContent = `繪圖中：${TOOL_META[toolId]?.name || toolId}（Esc 切回游標）`;
       activeToolPill.classList.remove('hidden');
       mainCanvas.style.cursor = 'cell';
     }
@@ -967,29 +1181,17 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   }
 
   function resetScaleAndView() {
-    autoScale = true;
-    manualPriceBounds = null;
-    scaleMode = 'normal';
-    invertScale = false;
+    autoScale = true; manualPriceBounds = null; scaleMode = 'normal'; invertScale = false;
     visibleCount = Math.min(90, Math.max(20, series.length));
-    viewEnd = series.length;
-    pinnedIdx = null;
+    viewEnd = series.length; pinnedIdx = null; selectedDrawingIdx = null;
     candleCard.classList.add('hidden');
-    syncScaleMenuChecks();
-    renderAll();
+    syncScaleMenuChecks(); renderAll();
   }
 
-  function toggleScaleMenu(showAtEvent = null) {
+  function toggleScaleMenu(show = null) {
     syncScaleMenuChecks();
-    if (showAtEvent === false) {
-      scaleMenu.classList.add('hidden');
-      return;
-    }
-    if (showAtEvent === null) {
-      scaleMenu.classList.toggle('hidden');
-    } else {
-      scaleMenu.classList.remove('hidden');
-    }
+    if (show === false) { scaleMenu.classList.add('hidden'); return; }
+    if (show === null) scaleMenu.classList.toggle('hidden'); else scaleMenu.classList.remove('hidden');
     if (!scaleMenu.classList.contains('hidden')) {
       scaleMenu.style.right = axisSide === 'right' ? `${AXIS_W + 4}px` : 'auto';
       scaleMenu.style.left = axisSide === 'left' ? `${AXIS_W + 4}px` : 'auto';
@@ -997,21 +1199,17 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     }
   }
 
-  // ---- Timeframe & Quick Range ----
   async function switchTimeframe(nextTf) {
     tf = nextTf;
     root.querySelectorAll('.tv-tf-btn').forEach(b => b.classList.toggle('active', b.dataset.tf === tf));
     drawKey = `${code}_${tf}`;
     drawings = loadDrawings(drawKey);
-    redoStack = [];
-    draftPts = [];
-    pinnedIdx = null;
+    selectedDrawingIdx = null; redoStack = []; draftPts = []; pinnedIdx = null;
     candleCard.classList.add('hidden');
     const cacheKey = `${code}_${tf}`;
     if (TF_SERIES_CACHE.has(cacheKey)) {
       const c = TF_SERIES_CACHE.get(cacheKey);
-      series = c.series;
-      noticeEl.textContent = c.notice || '';
+      series = c.series; noticeEl.textContent = c.notice || '';
     } else {
       noticeEl.textContent = '載入中…';
       try {
@@ -1019,15 +1217,12 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         series = res.series || [];
         TF_SERIES_CACHE.set(cacheKey, { series, notice: res.notice || '' });
         noticeEl.textContent = res.notice || '';
-      } catch (err) {
-        noticeEl.textContent = err.message;
-      }
+      } catch (err) { noticeEl.textContent = err.message; }
     }
     autoScale = true; manualPriceBounds = null;
     visibleCount = Math.min(90, Math.max(20, series.length));
     viewEnd = series.length;
-    layoutSizes();
-    renderAll();
+    layoutSizes(); renderAll();
   }
 
   function applyQuickRange(rangeId) {
@@ -1035,44 +1230,50 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const lastDtStr = String(series[series.length - 1].date).slice(0, 10);
     const lastDt = new Date(`${lastDtStr}T00:00:00Z`);
     let targetStartStr = '1900-01-01';
-    if (rangeId === 'ytd') {
-      targetStartStr = `${lastDt.getUTCFullYear()}-01-01`;
-    } else if (rangeId !== 'all') {
+    if (rangeId === 'ytd') targetStartStr = `${lastDt.getUTCFullYear()}-01-01`;
+    else if (rangeId !== 'all') {
       const cfg = QUICK_RANGES.find(r => r.id === rangeId);
-      const t = new Date(lastDt.getTime() - (cfg?.days || 180) * 86400000);
-      targetStartStr = t.toISOString().slice(0, 10);
+      targetStartStr = new Date(lastDt.getTime() - (cfg?.days || 180) * 86400000).toISOString().slice(0, 10);
     }
     const idx = series.findIndex(b => String(b.date).slice(0, 10) >= targetStartStr);
-    const count = idx >= 0 ? (series.length - idx) : series.length;
-    visibleCount = Math.max(15, count);
+    visibleCount = Math.max(15, idx >= 0 ? series.length - idx : series.length);
     viewEnd = series.length;
     autoScale = true; manualPriceBounds = null;
     renderAll();
   }
 
-  // ---- Canvas Mouse / ContextMenu / Wheel Handlers ----
+  // ---- Main Canvas Interactions ----
   mainCanvas.addEventListener('contextmenu', (e) => {
     const rect = mainCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
     if (isOnPriceAxis(x)) {
       e.preventDefault();
+      drawMenu.classList.add('hidden');
       toggleScaleMenu(true);
+      return;
+    }
+    if (!hideDrawings) {
+      const hit = hitTestDrawing(x, y, getViewRange());
+      if (hit != null) {
+        e.preventDefault();
+        selectedDrawingIdx = hit;
+        scaleMenu.classList.add('hidden');
+        drawMenu.style.left = `${Math.min(chartW - 170, Math.max(8, x))}px`;
+        drawMenu.style.top = `${Math.min(mainH - 90, Math.max(8, y))}px`;
+        drawMenu.style.right = 'auto';
+        drawMenu.style.bottom = 'auto';
+        drawMenu.classList.remove('hidden');
+        renderAll();
+      }
     }
   });
 
   mainCanvas.addEventListener('dblclick', (e) => {
     const rect = mainCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    if (isOnPriceAxis(x)) {
-      autoScale = true; manualPriceBounds = null; renderAll();
-      return;
-    }
+    if (isOnPriceAxis(e.clientX - rect.left)) { autoScale = true; manualPriceBounds = null; renderAll(); return; }
     if (activeTool === 'polyline' && draftPts.length >= 2) {
       drawings.push({ type: 'polyline', color: activeColor, points: draftPts });
-      redoStack = [];
-      saveDrawings(drawKey, drawings);
-      draftPts = [];
-      setTool('cursor');
+      redoStack = []; saveDrawings(drawKey, drawings); draftPts = []; setTool('cursor');
     }
   });
 
@@ -1081,11 +1282,9 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     const rng = getViewRange();
     if (rng.len === 0) return;
     const rect = mainCanvas.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const frac = Math.max(0, Math.min(1, (mouseX - getPadL()) / Math.max(1, chartW - getPadL() - getPadR())));
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - getPadL()) / Math.max(1, chartW - getPadL() - getPadR())));
     const anchorIdx = rng.start + frac * rng.len;
-    const factor = e.deltaY < 0 ? 0.84 : 1.18;
-    const nextCnt = Math.max(15, Math.min(series.length, Math.round(rng.len * factor)));
+    const nextCnt = Math.max(15, Math.min(series.length, Math.round(rng.len * (e.deltaY < 0 ? 0.84 : 1.18))));
     visibleCount = nextCnt;
     viewEnd = Math.max(nextCnt, Math.min(series.length, Math.round(anchorIdx + (1 - frac) * nextCnt)));
     renderAll();
@@ -1095,26 +1294,22 @@ export function mountTradingViewWorkbench(container, stockPayload) {
 
   mainCanvas.addEventListener('mousemove', (e) => {
     const rect = mainCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const rng = getViewRange();
-    hoverPane = 'main';
-    hoverY = y;
-    hoverIdx = idxForX(x, rng);
+    hoverPane = 'main'; hoverY = y; hoverIdx = idxForX(x, rng);
 
     if (isScalingY && scaleDragStartBounds) {
-      const dy = y - scaleDragStartY;
-      const factor = Math.exp(dy * 0.008);
+      const factor = Math.exp((y - scaleDragStartY) * 0.008);
       const mid = (scaleDragStartBounds.minP + scaleDragStartBounds.maxP) / 2;
       const half = Math.max(0.5, ((scaleDragStartBounds.maxP - scaleDragStartBounds.minP) / 2) * factor);
-      autoScale = false;
-      manualPriceBounds = { minP: Math.max(0.01, mid - half), maxP: mid + half };
-      renderAll();
-      return;
+      autoScale = false; manualPriceBounds = { minP: Math.max(0.01, mid - half), maxP: mid + half };
+      renderAll(); return;
     }
 
     if (activeTool === 'cursor' && !isPanning) {
-      mainCanvas.style.cursor = isOnPriceAxis(x) ? 'ns-resize' : 'crosshair';
+      if (isOnPriceAxis(x)) mainCanvas.style.cursor = 'ns-resize';
+      else if (!hideDrawings && hitTestDrawing(x, y, rng) != null) mainCanvas.style.cursor = 'pointer';
+      else mainCanvas.style.cursor = 'crosshair';
     }
 
     if (isPanning && activeTool === 'cursor') {
@@ -1129,9 +1324,8 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   });
 
   subCanvas.addEventListener('mousemove', (e) => {
-    const rect = subCanvas.getBoundingClientRect();
     hoverPane = 'sub';
-    hoverIdx = idxForX(e.clientX - rect.left, getViewRange());
+    hoverIdx = idxForX(e.clientX - subCanvas.getBoundingClientRect().left, getViewRange());
     renderAll();
   });
 
@@ -1142,18 +1336,15 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   mainCanvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     toggleScaleMenu(false);
+    drawMenu.classList.add('hidden');
+    colorPopup.classList.add('hidden');
+    colorPaletteOpen = false;
     const rect = mainCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
 
-    // Dragging price axis stretches/compresses Y scale!
     if (isOnPriceAxis(x)) {
-      isScalingY = true;
-      scaleDragStartY = y;
-      scaleDragStartBounds = { ...lastRawBounds };
-      return;
+      isScalingY = true; scaleDragStartY = y; scaleDragStartBounds = { ...lastRawBounds }; return;
     }
-
     const rng = getViewRange();
     const pt = pixelToDataPoint(x, y, rng);
 
@@ -1174,57 +1365,47 @@ export function mountTradingViewWorkbench(container, stockPayload) {
         if (!text.trim()) return;
       }
       drawings.push({ type: activeTool, color: activeColor, points: [pt], text });
-      redoStack = [];
-      saveDrawings(drawKey, drawings);
-      draftPts = [];
-      setTool('cursor');
-      return;
+      redoStack = []; saveDrawings(drawKey, drawings); draftPts = []; setTool('cursor'); return;
     }
 
     draftPts.push(pt);
     if (meta.pts > 1 && draftPts.length >= meta.pts) {
-      if (activeTool === 'measure') {
-        // Keep measure as temporary overlay until cleared or next measure
-        drawings.push({ type: 'measure', color: '#38bdf8', points: draftPts });
-        draftPts = [];
-        setTool('cursor');
-      } else {
-        drawings.push({ type: activeTool, color: activeColor, points: draftPts });
-        redoStack = [];
-        saveDrawings(drawKey, drawings);
-        draftPts = [];
-        setTool('cursor');
-      }
-    } else {
-      renderAll();
-    }
+      drawings.push({ type: activeTool, color: activeTool === 'measure' ? '#38bdf8' : activeColor, points: draftPts });
+      if (activeTool !== 'measure') { redoStack = []; saveDrawings(drawKey, drawings.filter(d => d.type !== 'measure')); }
+      draftPts = []; setTool('cursor');
+    } else renderAll();
   });
 
   window.addEventListener('mouseup', () => {
     if (isBrushing) {
       isBrushing = false;
-      if (draftPts.length >= 2) {
-        drawings.push({ type: activeTool, color: activeColor, points: draftPts });
-        redoStack = [];
-        saveDrawings(drawKey, drawings);
-      }
+      if (draftPts.length >= 2) { drawings.push({ type: activeTool, color: activeColor, points: draftPts }); redoStack = []; saveDrawings(drawKey, drawings); }
       draftPts = []; renderAll();
     }
-    isPanning = false;
-    isScalingY = false;
+    isPanning = false; isScalingY = false;
   });
 
   mainCanvas.addEventListener('click', (e) => {
     if (activeTool !== 'cursor' || panMoved) return;
     const rect = mainCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
     if (isOnPriceAxis(x)) return;
-    pinnedIdx = idxForX(x, getViewRange());
+
+    // First check if user clicked an existing drawing to select it!
+    const rng = getViewRange();
+    const hit = !hideDrawings ? hitTestDrawing(x, y, rng) : null;
+    if (hit != null) {
+      selectedDrawingIdx = hit;
+      renderAll();
+      return;
+    }
+    selectedDrawingIdx = null;
+    pinnedIdx = idxForX(x, rng);
     renderCandlePopup();
     renderAll();
   });
 
-  // ---- Splitter Drag ----
+  // Splitter drag
   let isSplitting = false;
   splitter.addEventListener('mousedown', (e) => { e.preventDefault(); isSplitting = true; document.body.style.userSelect = 'none'; });
   window.addEventListener('mousemove', (e) => {
@@ -1236,10 +1417,11 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   });
   window.addEventListener('mouseup', () => { if (isSplitting) { isSplitting = false; document.body.style.userSelect = ''; } });
 
-  // ---- Undo / Redo ----
+  // Undo / Redo / Delete buttons
   const doUndo = () => {
     if (drawings.length > 0) {
       redoStack.push(drawings.pop());
+      selectedDrawingIdx = null;
       saveDrawings(drawKey, drawings.filter(d => d.type !== 'measure'));
       renderAll();
     }
@@ -1251,54 +1433,82 @@ export function mountTradingViewWorkbench(container, stockPayload) {
       renderAll();
     }
   };
-
   root.querySelector('#tv-undo-top')?.addEventListener('click', doUndo);
   root.querySelector('#tv-redo-top')?.addEventListener('click', doRedo);
+  root.querySelector('#tv-del-sel-btn')?.addEventListener('click', deleteSelectedDrawing);
+  root.querySelector('#tv-dm-delete')?.addEventListener('click', (e) => { e.stopPropagation(); deleteSelectedDrawing(); });
+  root.querySelector('#tv-dm-cancel')?.addEventListener('click', (e) => { e.stopPropagation(); selectedDrawingIdx = null; drawMenu.classList.add('hidden'); renderAll(); });
 
-  // ---- Toolbar Buttons ----
+  // Main indicator toggle chips (MA5 / MA20 / MA60 / BB)
+  root.querySelectorAll('.tv-ind-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.ind;
+      indFlags[k] = !indFlags[k];
+      btn.classList.toggle('on', indFlags[k]);
+      renderAll();
+    });
+  });
+
+  // Toolbar triggers
   root.querySelectorAll('.tv-tf-btn').forEach(btn => btn.addEventListener('click', () => switchTimeframe(btn.dataset.tf)));
   root.querySelectorAll('.tv-range-btn').forEach(btn => btn.addEventListener('click', () => applyQuickRange(btn.dataset.range)));
   root.querySelector('[data-tool="cursor"]')?.addEventListener('click', () => setTool('cursor'));
   root.querySelector('[data-tool="measure"]')?.addEventListener('click', () => setTool('measure'));
 
   root.querySelector('#tv-magnet-btn')?.addEventListener('click', (e) => {
-    magnetOn = !magnetOn;
-    e.currentTarget.classList.toggle('active', magnetOn);
-    showToast(magnetOn ? '磁鐵模式已開啟：畫線將自動吸附 K 棒開高低收' : '磁鐵模式已關閉');
+    magnetOn = !magnetOn; e.currentTarget.classList.toggle('active', magnetOn);
+    showToast(magnetOn ? '磁鐵模式已開啟：畫線自動吸附 K 棒開高低收' : '磁鐵模式已關閉');
   });
   root.querySelector('#tv-lock-btn')?.addEventListener('click', (e) => {
-    lockDrawings = !lockDrawings;
-    e.currentTarget.classList.toggle('active', lockDrawings);
+    lockDrawings = !lockDrawings; e.currentTarget.classList.toggle('active', lockDrawings);
     e.currentTarget.textContent = lockDrawings ? '🔒' : '🔓';
-    showToast(lockDrawings ? '已鎖定繪圖，防止誤觸修改' : '已解除繪圖鎖定');
   });
   root.querySelector('#tv-eye-btn')?.addEventListener('click', (e) => {
-    hideDrawings = !hideDrawings;
-    e.currentTarget.classList.toggle('active', hideDrawings);
-    renderAll();
+    hideDrawings = !hideDrawings; e.currentTarget.classList.toggle('active', hideDrawings); renderAll();
   });
 
   root.querySelectorAll('.tv-group-trigger').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      colorPaletteOpen = false; colorPopup.classList.add('hidden');
       const gid = btn.dataset.groupBtn;
       openFlyoutId = openFlyoutId === gid ? null : gid;
       root.querySelectorAll('.tv-flyout').forEach(f => f.classList.toggle('hidden', f.dataset.flyout !== openFlyoutId));
     });
   });
   root.querySelectorAll('.tv-flyout-item').forEach(btn => btn.addEventListener('click', (e) => { e.stopPropagation(); setTool(btn.dataset.tool); }));
-  root.querySelectorAll('.tv-color-dot').forEach(dot => dot.addEventListener('click', () => {
-    activeColor = dot.dataset.color;
-    root.querySelectorAll('.tv-color-dot').forEach(d => d.classList.toggle('active', d === dot));
-  }));
+
+  // Single 20-color swatch popup
+  root.querySelector('#tv-color-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openFlyoutId = null;
+    root.querySelectorAll('.tv-flyout').forEach(f => f.classList.add('hidden'));
+    colorPaletteOpen = !colorPaletteOpen;
+    colorPopup.classList.toggle('hidden', !colorPaletteOpen);
+  });
+  colorPopup.querySelectorAll('.tv-swatch').forEach(sw => {
+    sw.addEventListener('click', (e) => {
+      e.stopPropagation();
+      activeColor = sw.dataset.color;
+      colorPreview.style.background = activeColor;
+      colorPopup.querySelectorAll('.tv-swatch').forEach(x => x.classList.toggle('active', x === sw));
+      if (selectedDrawingIdx != null && drawings[selectedDrawingIdx]) {
+        drawings[selectedDrawingIdx].color = activeColor;
+        saveDrawings(drawKey, drawings.filter(d => d.type !== 'measure'));
+        renderAll();
+      }
+      colorPaletteOpen = false;
+      colorPopup.classList.add('hidden');
+    });
+  });
+
   root.querySelector('#tv-clear-btn')?.addEventListener('click', () => {
     if (lockDrawings) { showToast('目前已鎖定繪圖，請先解鎖'); return; }
     if (drawings.length > 0 && window.confirm('確定要清除這張圖表上的全部畫線與註記嗎？')) {
-      drawings = []; redoStack = []; saveDrawings(drawKey, drawings); renderAll();
+      drawings = []; selectedDrawingIdx = null; redoStack = []; saveDrawings(drawKey, drawings); renderAll();
     }
   });
 
-  // Scale menu actions
   root.querySelector('#tv-scale-gear-btn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleScaleMenu(null); });
   scaleMenu.querySelectorAll('[data-sm-act]').forEach(btn => btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1310,13 +1520,10 @@ export function mountTradingViewWorkbench(container, stockPayload) {
     syncScaleMenuChecks(); renderAll(); toggleScaleMenu(false);
   }));
   scaleMenu.querySelectorAll('[data-sm-mode]').forEach(btn => btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    scaleMode = btn.dataset.smMode;
-    autoScale = true; manualPriceBounds = null;
+    e.stopPropagation(); scaleMode = btn.dataset.smMode; autoScale = true; manualPriceBounds = null;
     syncScaleMenuChecks(); renderAll(); toggleScaleMenu(false);
   }));
 
-  root.querySelector('#tv-overlay-sel')?.addEventListener('change', (e) => { overlay = e.target.value; renderAll(); });
   root.querySelector('#tv-sub-sel')?.addEventListener('change', (e) => { subType = e.target.value; renderAll(); });
   root.querySelector('#tv-reset-btn')?.addEventListener('click', resetScaleAndView);
 
@@ -1330,13 +1537,16 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   };
   fsBtn?.addEventListener('click', toggleFullscreen);
 
-  // TradingView Keyboard Shortcuts (Alt+R / Alt+I / Alt+P / Alt+L / Esc)
   document.addEventListener('keydown', (e) => {
     if (!document.body.contains(root)) return;
-    if (e.key === 'Escape') {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedDrawingIdx != null) {
+      e.preventDefault(); deleteSelectedDrawing();
+    } else if (e.key === 'Escape') {
       if (activeTool !== 'cursor') setTool('cursor');
+      else if (selectedDrawingIdx != null) { selectedDrawingIdx = null; drawMenu.classList.add('hidden'); renderAll(); }
       else if (isFullscreen) toggleFullscreen();
-      else toggleScaleMenu(false);
+      else { toggleScaleMenu(false); colorPaletteOpen = false; colorPopup.classList.add('hidden'); }
     } else if (e.altKey && e.key.toLowerCase() === 'r') {
       e.preventDefault(); resetScaleAndView();
     } else if (e.altKey && e.key.toLowerCase() === 'i') {
@@ -1349,11 +1559,10 @@ export function mountTradingViewWorkbench(container, stockPayload) {
   });
 
   window.addEventListener('click', () => {
-    if (openFlyoutId) {
-      openFlyoutId = null;
-      root.querySelectorAll('.tv-flyout').forEach(f => f.classList.add('hidden'));
-    }
+    if (openFlyoutId) { openFlyoutId = null; root.querySelectorAll('.tv-flyout').forEach(f => f.classList.add('hidden')); }
+    if (colorPaletteOpen) { colorPaletteOpen = false; colorPopup.classList.add('hidden'); }
     toggleScaleMenu(false);
+    drawMenu.classList.add('hidden');
   });
 
   window.addEventListener('resize', () => { layoutSizes(); renderAll(); });

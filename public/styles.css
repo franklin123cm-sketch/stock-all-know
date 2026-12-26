@@ -1447,28 +1447,49 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
 
 .tv-pane {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  background: #090e1a;
+}
+.tv-canvas-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
   overflow: hidden;
 }
-
 .tv-pane-legend {
-  position: absolute;
-  top: 5px;
-  left: 10px;
+  position: static;
+  flex: 0 0 auto;
   z-index: 12;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  background: rgba(13, 19, 36, 0.8);
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(51, 65, 85, 0.7);
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  white-space: nowrap;
+  -webkit-overflow-scrolling: touch;
+  background: #0d1324;
+  padding: 4px 10px;
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid #1F2937;
   font-size: 12px;
 }
 .tv-legend-title {
-  color: #94a3b8;
-  font-weight: 600;
+  color: #cbd5e1;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.tv-ind-vals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 .tv-inline-select {
   background: #0b1120;
@@ -1821,20 +1842,25 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   top: auto !important;
 }
 
-/* Sub-chart close (✕) & add (＋ 副圖) controls */
+/* Sub-chart close (✕) & add (＋ 副圖指標) controls */
 .tv-sub-legend-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  right: 76px;
+  gap: 6px;
+  overflow: hidden;
+  padding: 4px 8px;
 }
 .tv-sub-legend-left {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 1 1 auto;
   flex-wrap: nowrap;
-  overflow: hidden;
+  white-space: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .tv-sub-close-btn {
   width: 24px;
@@ -2037,9 +2063,9 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
     padding: 4px 7px;
     white-space: nowrap;
   }
-  /* Mobile: compact 1-2 line K-bar summary strip at top (never covers candles!) */
+  /* Mobile: compact 1-2 line K-bar summary strip at top (never covers legend row or candles!) */
   .tv-candle-card {
-    top: 26px !important;
+    top: 4px !important;
     left: 4px !important;
     right: 4px !important;
     bottom: auto !important;
@@ -2135,7 +2161,7 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
 
 /* Rotated landscape fullscreen: keep candle strip compact and scale menu inside frame */
 .tv-workbench.tv-landscape-sim .tv-candle-card {
-  top: 26px !important;
+  top: 4px !important;
   left: 6px !important;
   right: 6px !important;
   bottom: auto !important;

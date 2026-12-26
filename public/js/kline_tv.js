@@ -255,9 +255,9 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
 
   const AXIS_W = 74;
   const OUTER_PAD = 12;
-  const MAIN_PAD_T = 40;
+  const MAIN_PAD_T = 16;
   let MAIN_PAD_B = showSubPane ? 14 : 26;
-  const SUB_PAD_T = 28;
+  const SUB_PAD_T = 12;
   const SUB_PAD_B = 26;
 
   let chartW = 800;
@@ -378,7 +378,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         <!-- Chart Panes -->
         <div class="tv-chart-col" id="tv-chart-col">
           <div class="tv-pane tv-main-pane" id="tv-main-pane">
-            <div class="tv-pane-legend" id="tv-main-legend">
+            <div class="tv-pane-legend tv-pane-header" id="tv-main-legend">
               <span class="tv-legend-title">主圖：</span>
               <button type="button" class="tv-ind-chip ${indFlags.ma5 ? 'on' : ''}" data-ind="ma5" style="--chip-c:#38bdf8;">MA5</button>
               <button type="button" class="tv-ind-chip ${indFlags.ma20 ? 'on' : ''}" data-ind="ma20" style="--chip-c:#fbbf24;">MA20</button>
@@ -387,45 +387,47 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
               <span id="tv-main-ind-vals" class="tv-ind-vals"></span>
             </div>
 
-            <!-- Floating Selected-Drawing Property Toolbar (TradingView style!) -->
-            <div id="tv-float-props" class="tv-float-props hidden">
-              <button type="button" id="tv-fp-color-btn" class="tv-fp-btn" title="更改顏色">
-                <span id="tv-fp-color-dot" style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #fff;"></span>
-              </button>
-              <select id="tv-fp-width" class="tv-fp-sel" title="線條粗細">
-                ${LINE_WIDTHS.map(w => `<option value="${w}">${w}px</option>`).join('')}
-              </select>
-              <button type="button" id="tv-fp-dash" class="tv-fp-btn" title="實線 / 虛線切換">─</button>
-              <select id="tv-fp-fontsize" class="tv-fp-sel hidden" title="字體大小">
-                ${FONT_SIZES.map(sz => `<option value="${sz}">${sz}px</option>`).join('')}
-              </select>
-              <button type="button" id="tv-fp-bold" class="tv-fp-btn hidden" title="粗體切換"><strong>B</strong></button>
-              <button type="button" id="tv-fp-bg" class="tv-fp-btn hidden" title="文字黃底標記開關">底色</button>
-              <button type="button" id="tv-fp-edit" class="tv-fp-btn hidden" title="編輯文字">✎</button>
-              <button type="button" id="tv-fp-del" class="tv-fp-btn" style="color:#fda4af;" title="刪除此繪圖 (Del)">🗑</button>
+            <div class="tv-canvas-stage" id="tv-main-stage">
+              <!-- Floating Selected-Drawing Property Toolbar (TradingView style!) -->
+              <div id="tv-float-props" class="tv-float-props hidden">
+                <button type="button" id="tv-fp-color-btn" class="tv-fp-btn" title="更改顏色">
+                  <span id="tv-fp-color-dot" style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #fff;"></span>
+                </button>
+                <select id="tv-fp-width" class="tv-fp-sel" title="線條粗細">
+                  ${LINE_WIDTHS.map(w => `<option value="${w}">${w}px</option>`).join('')}
+                </select>
+                <button type="button" id="tv-fp-dash" class="tv-fp-btn" title="實線 / 虛線切換">─</button>
+                <select id="tv-fp-fontsize" class="tv-fp-sel hidden" title="字體大小">
+                  ${FONT_SIZES.map(sz => `<option value="${sz}">${sz}px</option>`).join('')}
+                </select>
+                <button type="button" id="tv-fp-bold" class="tv-fp-btn hidden" title="粗體切換"><strong>B</strong></button>
+                <button type="button" id="tv-fp-bg" class="tv-fp-btn hidden" title="文字黃底標記開關">底色</button>
+                <button type="button" id="tv-fp-edit" class="tv-fp-btn hidden" title="編輯文字">✎</button>
+                <button type="button" id="tv-fp-del" class="tv-fp-btn" style="color:#fda4af;" title="刪除此繪圖 (Del)">🗑</button>
+              </div>
+
+              <!-- Inline Editable Text Box Overlay (Click blank space to add/edit directly on chart!) -->
+              <div id="tv-inline-editor" class="tv-inline-editor hidden">
+                <input type="text" id="tv-inline-input" class="tv-inline-input" placeholder="輸入文字後按 Enter 確定" />
+                <button type="button" id="tv-inline-ok" class="btn sm">確定</button>
+              </div>
+
+              <div id="tv-active-tool-pill" class="tv-active-tool-pill hidden"></div>
+              <canvas id="tv-main-canvas"></canvas>
+
+              <!-- Drawing Right-Click Context Menu -->
+              <div id="tv-draw-menu" class="tv-scale-menu hidden" style="min-width:175px;">
+                <button type="button" class="tv-sm-item" id="tv-dm-edit" style="display:none;"><span>✎ 編輯文字</span></button>
+                <button type="button" class="tv-sm-item" id="tv-dm-color"><span>🎨 更改顏色（20 色）</span></button>
+                <button type="button" class="tv-sm-item" id="tv-dm-style"><span>⚙ 調整粗細／字體大小</span></button>
+                <div class="tv-sm-sep"></div>
+                <button type="button" class="tv-sm-item" id="tv-dm-delete" style="color:#fda4af;"><span>🗑 刪除此繪圖</span><kbd>Del</kbd></button>
+                <button type="button" class="tv-sm-item" id="tv-dm-cancel"><span>取消選取</span></button>
+              </div>
+
+              <!-- Compact Candle Detail Card (Top-Left, auto-dismisses on mouseleave or blank click) -->
+              <div id="tv-candle-card" class="tv-candle-card hidden"></div>
             </div>
-
-            <!-- Inline Editable Text Box Overlay (Click blank space to add/edit directly on chart!) -->
-            <div id="tv-inline-editor" class="tv-inline-editor hidden">
-              <input type="text" id="tv-inline-input" class="tv-inline-input" placeholder="輸入文字後按 Enter 確定" />
-              <button type="button" id="tv-inline-ok" class="btn sm">確定</button>
-            </div>
-
-            <div id="tv-active-tool-pill" class="tv-active-tool-pill hidden"></div>
-            <canvas id="tv-main-canvas"></canvas>
-
-            <!-- Drawing Right-Click Context Menu -->
-            <div id="tv-draw-menu" class="tv-scale-menu hidden" style="min-width:175px;">
-              <button type="button" class="tv-sm-item" id="tv-dm-edit" style="display:none;"><span>✎ 編輯文字</span></button>
-              <button type="button" class="tv-sm-item" id="tv-dm-color"><span>🎨 更改顏色（20 色）</span></button>
-              <button type="button" class="tv-sm-item" id="tv-dm-style"><span>⚙ 調整粗細／字體大小</span></button>
-              <div class="tv-sm-sep"></div>
-              <button type="button" class="tv-sm-item" id="tv-dm-delete" style="color:#fda4af;"><span>🗑 刪除此繪圖</span><kbd>Del</kbd></button>
-              <button type="button" class="tv-sm-item" id="tv-dm-cancel"><span>取消選取</span></button>
-            </div>
-
-            <!-- Compact Candle Detail Card (Top-Left, auto-dismisses on mouseleave or blank click) -->
-            <div id="tv-candle-card" class="tv-candle-card hidden"></div>
           </div>
 
           <div class="tv-splitter ${showSubPane ? '' : 'hidden'}" id="tv-splitter" title="上下拖曳調整 K 線與指標窗格高矮">
@@ -433,9 +435,9 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
           </div>
 
           <div class="tv-pane tv-sub-pane ${showSubPane ? '' : 'hidden'}" id="tv-sub-pane">
-            <div class="tv-pane-legend tv-sub-legend-bar" id="tv-sub-legend">
+            <div class="tv-pane-legend tv-pane-header tv-sub-legend-bar" id="tv-sub-legend">
               <div class="tv-sub-legend-left">
-                <span class="tv-legend-title">副圖指標：</span>
+                <span class="tv-legend-title">副圖：</span>
                 <select id="tv-sub-sel" class="tv-inline-select">
                   <option value="kd" ${subType === 'kd' ? 'selected' : ''}>KD (9, 3, 3)</option>
                   <option value="macd" ${subType === 'macd' ? 'selected' : ''}>MACD (12, 26, 9)</option>
@@ -446,7 +448,9 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
               </div>
               <button type="button" id="tv-sub-close-btn" class="tv-sub-close-btn" title="關閉／刪除副圖（只留 K 線圖）">✕</button>
             </div>
-            <canvas id="tv-sub-canvas"></canvas>
+            <div class="tv-canvas-stage" id="tv-sub-stage">
+              <canvas id="tv-sub-canvas"></canvas>
+            </div>
           </div>
         </div>
       </div>
@@ -546,26 +550,28 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       const viewH = isLandscapeSim ? window.innerWidth : window.innerHeight;
       totalH = Math.max(200, viewH - (isLandscapeSim ? 120 : 190));
     } else {
-      totalH = 500;
+      totalH = 520;
     }
+    const mainHdrH = Math.max(28, mainLegend.offsetHeight || 30);
+    const subHdrH = showSubPane ? Math.max(28, subLegend.offsetHeight || 30) : 0;
+
     if (!showSubPane) {
-      mainH = Math.max(180, totalH);
+      const paneH = Math.max(180, totalH);
+      mainH = Math.max(120, paneH - mainHdrH);
       subH = 0;
-      mainPane.style.height = `${mainH}px`;
+      mainPane.style.height = `${paneH}px`;
       subPane.style.height = '0px';
     } else {
-      const availH = Math.max(160, totalH - 8);
-      subH = Math.max(isLandscapeSim ? 62 : 84, Math.round(availH * (1 - mainRatio)));
-      mainH = Math.max(96, availH - subH);
-      mainPane.style.height = `${mainH}px`;
-      subPane.style.height = `${subH}px`;
+      const availPaneH = Math.max(190, totalH - 8);
+      const subPaneH = Math.max(isLandscapeSim ? 84 : 112, Math.round(availPaneH * (1 - mainRatio)));
+      const mainPaneH = Math.max(120, availPaneH - subPaneH);
+      mainH = Math.max(84, mainPaneH - mainHdrH);
+      subH = Math.max(54, subPaneH - subHdrH);
+      mainPane.style.height = `${mainPaneH}px`;
+      subPane.style.height = `${subPaneH}px`;
     }
     chartW = Math.max(260, Math.floor(chartCol.clientWidth || 780));
-    const legendLeft = axisSide === 'left' ? AXIS_W + 8 : 10;
-    mainLegend.style.left = `${legendLeft}px`;
-    subLegend.style.left = `${legendLeft}px`;
-    subLegend.style.right = axisSide === 'right' ? `${AXIS_W + 8}px` : '8px';
-    candleCard.style.left = `${legendLeft}px`;
+    candleCard.style.left = `${axisSide === 'left' ? AXIS_W + 8 : 10}px`;
 
     const dpr = window.devicePixelRatio || 1;
     const pairs = showSubPane ? [[mainCanvas, mainH], [subCanvas, subH]] : [[mainCanvas, mainH]];
@@ -1755,9 +1761,12 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     setTimeout(() => { layoutSizes(); renderAll(); }, 20);
   });
 
-  // Mobile Touch Gestures: 1-finger pan / drag drawing, 2-finger pinch zoom, tap candle card, long-press menu
+  // Mobile Touch Gestures: 1-finger pan / drag drawing, independent X-axis & Y-axis 2-finger pinch zoom, double-tap axis reset, tap candle card, long-press menu
   let touchPinchStartDist = 0;
   let touchPinchStartCount = 90;
+  let touchPinchMode = null; // null | 'x' | 'y'
+  let touchPinchStartBounds = null;
+  let lastAxisTapTs = 0;
   let touchStartX = 0;
   let touchStartY = 0;
   let touchMoved = false;
@@ -1775,8 +1784,19 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       clearLongPress();
       isPanning = false; dragDrawMode = null; isScalingY = false; isBrushing = false;
       const p1 = e.touches[0], p2 = e.touches[1];
-      touchPinchStartDist = Math.max(10, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
-      touchPinchStartCount = visibleCount;
+      const tp1 = getCanvasPoint(mainCanvas, p1.clientX, p1.clientY);
+      const tp2 = getCanvasPoint(mainCanvas, p2.clientX, p2.clientY);
+      const onAxisPinch = isOnPriceAxis(tp1.x) || isOnPriceAxis(tp2.x) || isOnPriceAxis((tp1.x + tp2.x) / 2);
+      if (onAxisPinch) {
+        touchPinchMode = 'y';
+        const dy = Math.abs(tp2.y - tp1.y);
+        touchPinchStartDist = Math.max(12, dy > 10 ? dy : Math.hypot(tp2.x - tp1.x, tp2.y - tp1.y));
+        touchPinchStartBounds = { ...lastRawBounds };
+      } else {
+        touchPinchMode = 'x';
+        touchPinchStartDist = Math.max(12, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
+        touchPinchStartCount = visibleCount;
+      }
       return;
     }
     if (e.touches.length !== 1) return;
@@ -1864,7 +1884,25 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       e.preventDefault();
       clearLongPress();
       const p1 = e.touches[0], p2 = e.touches[1];
-      const dist = Math.max(10, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
+      if (touchPinchMode === 'y' && touchPinchStartBounds) {
+        // Independent Y-axis price spacing zoom (never changes X-axis time range!)
+        const tp1 = getCanvasPoint(mainCanvas, p1.clientX, p1.clientY);
+        const tp2 = getCanvasPoint(mainCanvas, p2.clientX, p2.clientY);
+        const dy = Math.abs(tp2.y - tp1.y);
+        const dist = Math.max(12, dy > 10 ? dy : Math.hypot(tp2.x - tp1.x, tp2.y - tp1.y));
+        const scale = Math.max(0.15, Math.min(6, touchPinchStartDist / dist));
+        const span = Math.max(1e-4, touchPinchStartBounds.maxP - touchPinchStartBounds.minP);
+        const mid = (touchPinchStartBounds.maxP + touchPinchStartBounds.minP) / 2;
+        const newHalf = (span * scale) / 2;
+        autoScale = false;
+        const nextMin = Math.max(0.01, mid - newHalf);
+        manualPriceBounds = { minP: nextMin, maxP: Math.max(nextMin + 0.01, mid + newHalf) };
+        syncScaleMenuChecks();
+        renderAll();
+        return;
+      }
+      // Main chart X-axis time zoom (never modifies Y-axis bounds!)
+      const dist = Math.max(12, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
       const scale = touchPinchStartDist / dist;
       const minBars = 12;
       const maxBars = Math.max(minBars, series.length + 120);
@@ -1951,12 +1989,29 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     }
     const wasPinching = touchPinchStartDist > 0;
     touchPinchStartDist = 0;
+    touchPinchMode = null;
+    touchPinchStartBounds = null;
     const wasPanning = isPanning;
     isPanning = false; isScalingY = false;
 
     // Treat short stationary single-finger touch as a tap
     if (!wasPinching && !touchMoved && !touchLongPressed && lastTouchPt) {
       const { x, y } = lastTouchPt;
+      if (isOnPriceAxis(x)) {
+        const now = Date.now();
+        if (now - lastAxisTapTs < 360) {
+          lastAxisTapTs = 0;
+          autoScale = true;
+          manualPriceBounds = null;
+          syncScaleMenuChecks();
+          renderAll();
+          showToast('已恢復價格自動縮放');
+        } else {
+          lastAxisTapTs = now;
+        }
+        lastTouchPt = null;
+        return;
+      }
       const rng = getViewRange();
       const pt = pixelToDataPoint(x, y, rng);
       if (activeTool !== 'cursor') {

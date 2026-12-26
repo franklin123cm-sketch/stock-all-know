@@ -47,7 +47,8 @@ async function fetchIntradayBars(sec, tf) {
   if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.payload;
 
   const yahooSym = `${sec.code}.${sec.market === '上市' ? 'TW' : 'TWO'}`;
-  const rangeMap = { '15m': '60d', '30m': '60d', '60m': '60d' };
+  const rangeMap = { '15m': '60d', '30m': '60d', '60m': '730d' };
+  const labelMap = { '15m': '近 60 日（免費資料源上限）', '30m': '近 60 日（免費資料源上限）', '60m': '近 2 年（730 日）' };
   const range = rangeMap[tf] || '60d';
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=${range}&interval=${encodeURIComponent(tf)}`;
   try {
@@ -71,7 +72,7 @@ async function fetchIntradayBars(sec, tf) {
         volume: Math.round(q.volume?.[i] ?? 0)
       });
     }
-    const payload = { bars, notice: bars.length > 0 ? `盤中歷史分 K（${tf}）資料來自公開行情（近 60 日，延遲/收盤參考）` : null };
+    const payload = { bars, notice: bars.length > 0 ? `盤中歷史分 K（${tf}）資料來自公開行情（${labelMap[tf] || '延遲/收盤參考'}）` : null };
     intradayKlineCache.set(key, { ts: Date.now(), payload });
     return payload;
   } catch {

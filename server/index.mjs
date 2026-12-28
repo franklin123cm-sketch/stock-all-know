@@ -89,12 +89,13 @@ async function loadDatabase() {
     }
   };
 
-  const [meta, securities, etfsPayload, navHistory, inst20d, tdcc, fundamentals, dividendCalendar, thermometer] = await Promise.all([
+  const [meta, securities, etfsPayload, navHistory, inst20d, margin20d, tdcc, fundamentals, dividendCalendar, thermometer] = await Promise.all([
     readJson('meta.json', {}),
     readJson('securities.json', []),
     readJson('etfs.json', { count: 0, categoryGroups: [], etfs: [] }),
     readJson('nav_history.json', {}),
     readJson('institutional_20d.json', { dates: [], records: {} }),
+    readJson('margin_20d.json', { dates: [], records: {} }),
     readJson('tdcc_holdings.json', { records: {} }),
     readJson('fundamentals_cache.json', { records: {} }),
     readJson('dividend_calendar.json', { announcedUpcoming: [], estimatedProjections: [] }),
@@ -109,6 +110,7 @@ async function loadDatabase() {
     etfMap: new Map((etfsPayload.etfs || []).map(e => [e.code, e])),
     navHistory,
     inst20d,
+    margin20d,
     tdcc,
     fundamentals,
     dividendCalendar,
@@ -680,23 +682,27 @@ const server = http.createServer(async (req, res) => {
         for (const s of DB.securities) {
           if (s.close == null) continue;
           const feat = {
-            ret5d: s.returns?.w1 ?? null,
-            ret10d: null,
-            ret15d: null,
-            ret1m: s.returns?.m1 ?? null,
-            ret3m: s.returns?.m3 ?? null,
+            ret5d: s.screener?.ret5d ?? s.returns?.w1 ?? null,
+            ret10d: s.screener?.ret10d ?? null,
+            ret15d: s.screener?.ret15d ?? null,
+            ret1m: s.screener?.ret1m ?? s.returns?.m1 ?? null,
+            ret3m: s.screener?.ret3m ?? s.returns?.m3 ?? null,
             bias20: (s.ma20 && s.ma20 > 0) ? round(((s.close - s.ma20) / s.ma20) * 100, 2) : null,
             rsi14: s.rsi14 ?? null,
-            macdCross: null,
-            kdCross: null,
-            distHigh: {},
-            distLow: {},
-            volDiff: {},
-            dayTradeRatio: null,
+            macdCross: s.screener?.macdCross ?? null,
+            kdCross: s.screener?.kdCross ?? null,
+            distHigh: s.screener?.distHigh ? { ...s.screener.distHigh } : {},
+            distLow: s.screener?.distLow ? { ...s.screener.distLow } : {},
+            volDiff: s.screener?.volDiff ? { ...s.screener.volDiff } : {},
+            dayTradeRatio: s.dayTradeRatio ?? null,
             foreignBuyStreak: 0, foreignSellStreak: 0,
             trustBuyStreak: 0, trustSellStreak: 0,
             dealerBuyStreak: 0, dealerSellStreak: 0,
-            hasHist: false
+            marginIncStreak: DB.margin20d?.records?.[s.code]?.marginIncStreak ?? 0,
+            marginDecStreak: DB.margin20d?.records?.[s.code]?.marginDecStreak ?? 0,
+            shortIncStreak: DB.margin20d?.records?.[s.code]?.shortIncStreak ?? 0,
+            shortDecStreak: DB.margin20d?.records?.[s.code]?.shortDecStreak ?? 0,
+            hasHist: Boolean(s.screener)
           };
 
           // Institutional consecutive streaks from 20-day daily array
@@ -710,8 +716,8 @@ const server = http.createServer(async (req, res) => {
             feat.dealerSellStreak = calcStreak(dailyInst, 'dealerLots', -1);
           }
 
-          // Use preloaded cached history bars (already read in parallel above)
-          const bars = histMap.get(s.code);
+          // Only fall back to preloaded history bars if s.screener wasn't precomputed during daily update
+          const bars = feat.hasHist ? null : histMap.get(s.code);
           if (bars) {
             feat.hasHist = true;
             const n = bars.length;
@@ -857,9 +863,7 @@ const server = http.createServer(async (req, res) => {
             return vd != null && vd < 0;
           }
           case 'day_trade_gt':
-          case 'inner_outer':
-            missingDataUsed = true;
-            return false;
+            return f.dayTradeRatio != null && f.dayTradeRatio > (Number(p) || 20);
           // === 3. 籌碼指標 ===
           case 'foreign_buy': return f.foreignBuyStreak >= (Number(p) || 5);
           case 'foreign_sell': return f.foreignSellStreak >= (Number(p) || 5);
@@ -867,12 +871,10 @@ const server = http.createServer(async (req, res) => {
           case 'trust_sell': return f.trustSellStreak >= (Number(p) || 5);
           case 'dealer_buy': return f.dealerBuyStreak >= (Number(p) || 5);
           case 'dealer_sell': return f.dealerSellStreak >= (Number(p) || 5);
-          case 'margin_inc':
-          case 'margin_dec':
-          case 'short_inc':
-          case 'short_dec':
-            missingDataUsed = true;
-            return false;
+          case 'margin_inc': return f.marginIncStreak >= (Number(p) || 5);
+          case 'margin_dec': return f.marginDecStreak >= (Number(p) || 5);
+          case 'short_inc': return f.shortIncStreak >= (Number(p) || 5);
+          case 'short_dec': return f.shortDecStreak >= (Number(p) || 5);
           default:
             return true;
         }
@@ -932,7 +934,7 @@ const server = http.createServer(async (req, res) => {
         totalMatched: matched.length,
         missingDataUsed,
         items: matched.slice(0, 300),
-        note: '誠實揭露：盤後免費公開資料源目前不含個股現股當沖比、內外盤逐筆均量與個股融資融券 20 日序列，相關欄位與條件會誠實標示「無資料」，不編造數字；技術交叉與 10/15 日區間採已快取歷史日線計算。結果僅供研究參考，非投資買賣建議。'
+        note: '資料來源：證交所與櫃買中心每日盤後收盤行情、三大法人日報、現股當沖統計（TWTB4U／TPEx）及融資融券餘額（MI_MARGN／TPEx）。部分無開放當沖或信用交易之標的會顯示「無資料」；結果僅供研究參考，非投資買賣建議。'
       });
     }
 

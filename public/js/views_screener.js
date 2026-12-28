@@ -80,8 +80,7 @@ const COND_CATALOG = {
       { id: 'near_low', label: '距區間最低價 3% 內', params: [['5', '近 5 日'], ['10', '近 10 日'], ['15', '近 15 日'], ['20', '近 20 日']] },
       { id: 'vol_inc', label: '當日量 > 日均量 (放量)', params: [['5', '與近 5 日比較'], ['10', '與近 10 日比較'], ['15', '與近 15 日比較'], ['20', '與近 20 日比較']] },
       { id: 'vol_dec', label: '當日量 < 日均量 (量縮)', params: [['5', '與近 5 日比較'], ['10', '與近 10 日比較'], ['15', '與近 15 日比較'], ['20', '與近 20 日比較']] },
-      { id: 'day_trade_gt', label: '現股當沖比（無資料）', params: [['20', '> 20%'], ['40', '> 40%'], ['60', '> 60%'], ['80', '> 80%']] },
-      { id: 'inner_outer', label: '內外盤均量連增減（無資料）', params: [['3', '連續 3 日'], ['5', '連續 5 日'], ['7', '連續 7 日'], ['9', '連續 9 日']] }
+      { id: 'day_trade_gt', label: '現股當沖比', params: [['20', '> 20%'], ['40', '> 40%'], ['60', '> 60%'], ['80', '> 80%']] }
     ]
   },
   chip: {
@@ -93,10 +92,10 @@ const COND_CATALOG = {
       { id: 'trust_sell', label: '投信連續賣超', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
       { id: 'dealer_buy', label: '自營商連續買超', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
       { id: 'dealer_sell', label: '自營商連續賣超', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
-      { id: 'margin_inc', label: '融資連續增加（無資料）', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
-      { id: 'margin_dec', label: '融資連續減少（無資料）', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
-      { id: 'short_inc', label: '融券連續增加（無資料）', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
-      { id: 'short_dec', label: '融券連續減少（無資料）', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] }
+      { id: 'margin_inc', label: '融資連續增加', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
+      { id: 'margin_dec', label: '融資連續減少', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
+      { id: 'short_inc', label: '融券連續增加', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] },
+      { id: 'short_dec', label: '融券連續減少', params: [['5', '≥ 5 日'], ['10', '≥ 10 日'], ['15', '≥ 15 日'], ['20', '≥ 20 日']] }
     ]
   }
 };
@@ -195,6 +194,7 @@ export async function renderMaScreenerView(container, navigateFn) {
             <option value="ret3m" ${lightningState.sortBy === 'ret3m' ? 'selected' : ''}>近 3 月表現</option>
             <option value="changePct" ${lightningState.sortBy === 'changePct' ? 'selected' : ''}>當日漲跌</option>
             <option value="volume" ${lightningState.sortBy === 'volume' ? 'selected' : ''}>成交量(張)</option>
+            <option value="dayTradeRatio" ${lightningState.sortBy === 'dayTradeRatio' ? 'selected' : ''}>現股當沖比</option>
             <option value="strength" ${lightningState.sortBy === 'strength' ? 'selected' : ''}>均線發散強度</option>
             <option value="code" ${lightningState.sortBy === 'code' ? 'selected' : ''}>代號順序</option>
           </select>

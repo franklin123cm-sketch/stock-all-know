@@ -442,6 +442,7 @@ async function main() {
   console.log('[3/8] 抓取最近 20 個交易日證交所 T86 與櫃買三大法人買賣超日報、大盤法人金額與融資餘額...');
   // instHistory: Map<code, Array<{date, foreignLots, trustLots, dealerLots, totalLots}>>
   const instByCode = new Map();
+  const marginByCode = new Map(); // code -> Array<{date, marginBal, marginDiff, shortBal, shortDiff}>
   const marketBfi20d = []; // { date, foreignB, trustB, dealerB, totalB }
   const marketMargin20d = []; // { date, marginBalanceBillion }
 
@@ -450,11 +451,12 @@ async function main() {
     const ymd = isoDate.replace(/-/g, '');
     const slashYmd = isoDate.replace(/-/g, '/');
 
-    const [t86Res, tpexInstRes, bfiRes, margnRes] = await Promise.all([
+    const [t86Res, tpexInstRes, bfiRes, margnRes, tpexMargnRes] = await Promise.all([
       fetchJson(`https://www.twse.com.tw/rwd/zh/fund/T86?date=${ymd}&selectType=ALLBUT0999&response=json`).catch(() => null),
       fetchJson(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=AL&date=${slashYmd}&response=json`).catch(() => null),
       fetchJson(`https://www.twse.com.tw/rwd/zh/fund/BFI82U?type=day&dayDate=${ymd}&response=json`).catch(() => null),
-      fetchJson(`https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=${ymd}&selectType=MS&response=json`).catch(() => null)
+      fetchJson(`https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=${ymd}&selectType=ALL&response=json`).catch(() => null),
+      fetchJson(`https://www.tpex.org.tw/www/zh-tw/margin/balance?date=${slashYmd}&response=json`).catch(() => null)
     ]);
 
     // Parse TWSE T86
@@ -540,7 +542,7 @@ async function main() {
       });
     }
 
-    // Parse MI_MARGN (融資金額(仟元) -> Billion TWD)
+    // Parse MI_MARGN (融資金額(仟元) -> Billion TWD) + per-stock margin/short balances
     const margnTable = margnRes?.tables?.[0];
     if (margnTable && Array.isArray(margnTable.data)) {
       const moneyRow = margnTable.data.find(r => String(r[0] || '').includes('融資金額'));
@@ -555,10 +557,94 @@ async function main() {
         }
       }
     }
+    const margnStockTbl = margnRes?.tables?.find(t => String(t?.title || '').includes('融資融券彙總') && Array.isArray(t?.data));
+    if (margnStockTbl) {
+      for (const r of margnStockTbl.data) {
+        const code = String(r[0] || '').trim();
+        if (!secMap.has(code)) continue;
+        const mPrev = parseNum(r[5]) || 0;
+        const mToday = parseNum(r[6]) || 0;
+        const sPrev = parseNum(r[11]) || 0;
+        const sToday = parseNum(r[12]) || 0;
+        let arr = marginByCode.get(code);
+        if (!arr) { arr = []; marginByCode.set(code, arr); }
+        arr.push({ date: isoDate, marginBal: mToday, marginDiff: mToday - mPrev, shortBal: sToday, shortDiff: sToday - sPrev });
+      }
+    }
+    const tpexMargnTbl = tpexMargnRes?.tables?.[0];
+    if (tpexMargnTbl && Array.isArray(tpexMargnTbl.data)) {
+      for (const r of tpexMargnTbl.data) {
+        const code = String(r[0] || '').trim();
+        if (!secMap.has(code)) continue;
+        const mPrev = parseNum(r[2]) || 0;
+        const mToday = parseNum(r[6]) || 0;
+        const sPrev = parseNum(r[10]) || 0;
+        const sToday = parseNum(r[14]) || 0;
+        let arr = marginByCode.get(code);
+        if (!arr) { arr = []; marginByCode.set(code, arr); }
+        arr.push({ date: isoDate, marginBal: mToday, marginDiff: mToday - mPrev, shortBal: sToday, shortDiff: sToday - sPrev });
+      }
+    }
 
     await sleep(220);
   }
-  console.log(`  -> 三大法人 20 日累計完成: 涵蓋 ${instByCode.size} 檔證券, 大盤法人統計 ${marketBfi20d.length} 日, 融資統計 ${marketMargin20d.length} 日`);
+  console.log(`  -> 三大法人 20 日累計完成: 涵蓋 ${instByCode.size} 檔證券, 個股融資融券 ${marginByCode.size} 檔, 大盤法人統計 ${marketBfi20d.length} 日, 融資統計 ${marketMargin20d.length} 日`);
+
+  // Compute per-stock margin/short consecutive streaks
+  const calcDiffStreak = (arr, field, sign) => {
+    let cnt = 0;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const v = Number(arr[i]?.[field] || 0);
+      if (sign > 0 ? v > 0 : v < 0) cnt++;
+      else break;
+    }
+    return cnt;
+  };
+  const marginSummaryMap = new Map();
+  for (const [code, arr] of marginByCode.entries()) {
+    arr.sort((a, b) => a.date.localeCompare(b.date));
+    const latest = arr[arr.length - 1];
+    marginSummaryMap.set(code, {
+      marginBal: latest.marginBal,
+      marginDiff: latest.marginDiff,
+      shortBal: latest.shortBal,
+      shortDiff: latest.shortDiff,
+      marginIncStreak: calcDiffStreak(arr, 'marginDiff', 1),
+      marginDecStreak: calcDiffStreak(arr, 'marginDiff', -1),
+      shortIncStreak: calcDiffStreak(arr, 'shortDiff', 1),
+      shortDecStreak: calcDiffStreak(arr, 'shortDiff', -1)
+    });
+  }
+  if (marginSummaryMap.size === 0) {
+    try {
+      const prevM = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'margin_20d.json'), 'utf-8'));
+      for (const [k, v] of Object.entries(prevM?.records || {})) marginSummaryMap.set(k, v);
+    } catch {}
+  }
+
+  // Fetch latest day-trading ratio (TWSE TWTB4U + TPEx intraday/stat)
+  const latestYmd = latestDataDate.replace(/-/g, '');
+  const latestSlash = `${latestDataDate.slice(0, 4)}/${latestDataDate.slice(5, 7)}/${latestDataDate.slice(8, 10)}`;
+  const [twseDtRes, tpexDtRes] = await Promise.all([
+    fetchJson(`https://www.twse.com.tw/rwd/zh/dayTrading/TWTB4U?response=json&date=${latestYmd}`, { timeout: 20000 }).catch(() => null),
+    fetchJson(`https://www.tpex.org.tw/www/zh-tw/intraday/stat?type=Daily&date=${latestSlash}&response=json`, { timeout: 20000 }).catch(() => null)
+  ]);
+  let dtCount = 0;
+  const applyDtRow = (code, dtSharesRaw) => {
+    const s = secMap.get(code);
+    if (!s) return;
+    const dtShares = parseNum(dtSharesRaw);
+    const totalShares = s.volumeShares || (s.volumeLots ? s.volumeLots * 1000 : 0);
+    if (dtShares != null && totalShares > 0) {
+      s.dayTradeRatio = round((dtShares / totalShares) * 100, 2);
+      dtCount++;
+    }
+  };
+  const twseDtTbl = (twseDtRes?.tables || []).find(t => Array.isArray(t?.data) && t.data.length > 100);
+  if (twseDtTbl) for (const r of twseDtTbl.data) applyDtRow(String(r[0] || '').trim(), r[3]);
+  const tpexDtTbl = (tpexDtRes?.tables || []).find(t => Array.isArray(t?.data) && t.data.length > 100);
+  if (tpexDtTbl) for (const r of tpexDtTbl.data) applyDtRow(String(r[0] || '').trim(), r[3]);
+  console.log(`  -> 現股當沖比例完成: 涵蓋 ${dtCount} 檔證券`);
 
   // Compute 1d / 5d / 20d institutional net lots for every security
   const instSummaryMap = new Map();
@@ -839,6 +925,59 @@ async function main() {
 
     const returns = computeTotalReturns(parsed.bars);
     const riskMa = computeRiskAndMA(parsed.bars);
+
+    // Precompute full-market Lightning Screener signals for ALL securities (no 456-file cap!)
+    const barsArr = parsed.bars;
+    const bn = barsArr.length;
+    if (bn >= 21) {
+      const lastB = barsArr[bn - 1];
+      const pctBack = (d) => (bn > d && barsArr[bn - 1 - d]?.adjClose > 0) ? round(((lastB.adjClose / barsArr[bn - 1 - d].adjClose) - 1) * 100, 2) : null;
+      const distHigh = {}, distLow = {}, volDiff = {};
+      for (const w of [5, 10, 15, 20]) {
+        if (bn >= w) {
+          let hi = -Infinity, lo = Infinity, vSum = 0;
+          for (let i = bn - w; i < bn; i++) {
+            if (barsArr[i].high > hi) hi = barsArr[i].high;
+            if (barsArr[i].low < lo) lo = barsArr[i].low;
+            vSum += Math.round((barsArr[i].volume || 0) / 1000);
+          }
+          if (hi > 0) distHigh[w] = round(((lastB.close - hi) / hi) * 100, 2);
+          if (lo > 0) distLow[w] = round(((lastB.close - lo) / lo) * 100, 2);
+          volDiff[w] = Math.round(Math.round((lastB.volume || 0) / 1000) - vSum / w);
+        }
+      }
+      let emaF = null, emaS = null, dea = null, pDif = null, pDea = null, cDif = null, cDea = null;
+      for (let i = Math.max(0, bn - 120); i < bn; i++) {
+        const c = barsArr[i].close;
+        emaF = emaF == null ? c : c * (2 / 13) + emaF * (11 / 13);
+        emaS = emaS == null ? c : c * (2 / 27) + emaS * (25 / 27);
+        const dv = emaF - emaS;
+        dea = dea == null ? dv : dv * (2 / 10) + dea * (8 / 10);
+        if (i === bn - 2) { pDif = dv; pDea = dea; }
+        if (i === bn - 1) { cDif = dv; cDea = dea; }
+      }
+      let macdCross = null;
+      if (pDif != null && cDif != null) {
+        macdCross = (pDif <= pDea && cDif > cDea) ? 'golden' : ((pDif >= pDea && cDif < cDea) ? 'death' : (cDif >= cDea ? 'above' : 'below'));
+      }
+      let kVal = 50, dVal = 50, pK = 50, pD = 50;
+      for (let i = Math.max(8, bn - 90); i < bn; i++) {
+        let hi = -Infinity, lo = Infinity;
+        for (let j = i - 8; j <= i; j++) {
+          if (barsArr[j].high > hi) hi = barsArr[j].high;
+          if (barsArr[j].low < lo) lo = barsArr[j].low;
+        }
+        const rsv = hi > lo ? ((barsArr[i].close - lo) / (hi - lo)) * 100 : 50;
+        pK = kVal; pD = dVal;
+        kVal = (kVal * 2 + rsv) / 3;
+        dVal = (dVal * 2 + kVal) / 3;
+      }
+      const kdCross = (pK <= pD && kVal > dVal) ? 'golden' : ((pK >= pD && kVal < dVal) ? 'death' : (kVal >= dVal ? 'above' : 'below'));
+      sec.screener = {
+        ret5d: pctBack(5), ret10d: pctBack(10), ret15d: pctBack(15), ret1m: pctBack(20), ret3m: pctBack(60),
+        distHigh, distLow, volDiff, macdCross, kdCross
+      };
+    }
 
     sec.returns = returns;
     sec.ma5 = riskMa.ma5;
@@ -1790,6 +1929,7 @@ async function main() {
       changePct: s.changePct,
       volumeLots: s.volumeLots,
       avgVol20dLots: s.avgVol20dLots ?? null,
+      dayTradeRatio: s.dayTradeRatio ?? null,
       tradeValue: s.tradeValue,
       pe: s.isEtf ? null : s.pe, // ETF PE strictly null -> displayed as "—"
       pb: s.pb,
@@ -1811,6 +1951,7 @@ async function main() {
       volatility1Y: s.volatility1Y ?? null,
       maxDrawdown1Y: s.maxDrawdown1Y ?? null,
       crisisDrawdowns: s.crisisDrawdowns || {},
+      screener: s.screener || null,
       firstBarDate: s.firstBarDate || null
     }));
 
@@ -1844,6 +1985,11 @@ async function main() {
       dataDate: recent20Dates[recent20Dates.length - 1] || latestDataDate,
       dates: recent20Dates,
       records: Object.fromEntries(instSummaryMap)
+    })),
+    fs.writeFile(path.join(DATA_DIR, 'margin_20d.json'), JSON.stringify({
+      dataDate: recent20Dates[recent20Dates.length - 1] || latestDataDate,
+      dates: recent20Dates,
+      records: Object.fromEntries(marginSummaryMap)
     })),
     fs.writeFile(path.join(DATA_DIR, 'tdcc_holdings.json'), JSON.stringify({
       tdccDate,

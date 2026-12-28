@@ -2324,10 +2324,16 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   .tv-footer-right {
     flex: 0 0 auto;
     gap: 4px;
+    font-size: 12px;
   }
   .tv-range-btn {
     padding: 4px 7px;
+    font-size: 12px;
     white-space: nowrap;
+  }
+  .tv-main-cfg-btn {
+    font-size: 12px;
+    padding: 3px 9px;
   }
   /* Mobile: compact 1-2 line K-bar summary strip at top (never covers legend row or candles!) */
   .tv-candle-card {

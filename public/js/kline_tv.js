@@ -569,12 +569,13 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   // Inline text editor state
   let activeEditorInfo = null; // { mode: 'create'|'edit', type, pt, idx }
 
-  const AXIS_W = 90;
+  const getAxisW = () => isMobileViewport() ? 74 : 90;
+  let AXIS_W = getAxisW();
   const OUTER_PAD = 12;
   const MAIN_PAD_T = 16;
-  let MAIN_PAD_B = showSubPane ? 14 : 30;
+  let MAIN_PAD_B = showSubPane ? 14 : (isMobileViewport() ? 24 : 30);
+  let SUB_PAD_B = isMobileViewport() ? 24 : 30;
   const SUB_PAD_T = 12;
-  const SUB_PAD_B = 30;
 
   let chartW = 800;
   let mainH = 350;
@@ -900,7 +901,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }
 
   function layoutSizes() {
-    MAIN_PAD_B = showSubPane ? 14 : 30;
+    const mob = isMobileViewport();
+    AXIS_W = mob ? 74 : 90;
+    MAIN_PAD_B = showSubPane ? 14 : (mob ? 24 : 30);
+    SUB_PAD_B = mob ? 24 : 30;
     const colH = Math.floor(chartCol.clientHeight || 0);
     let totalH;
     if (isFullscreen && colH > 120) {
@@ -1578,6 +1582,13 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     candleCard.classList.remove('hidden');
   }
 
+  const mobFont = () => isMobileViewport();
+  const fAxisMain = () => mobFont() ? 'bold 12px Consolas, monospace' : 'bold 14.5px Consolas, monospace';
+  const fAxisBadge = () => mobFont() ? 'bold 11.5px Consolas, monospace' : 'bold 13.5px Consolas, monospace';
+  const fAxisSub = () => mobFont() ? 'bold 11.5px Consolas, monospace' : 'bold 13.5px Consolas, monospace';
+  const fDateAxis = () => mobFont() ? 'bold 12px Consolas, "Microsoft JhengHei", sans-serif' : 'bold 14.5px Consolas, "Microsoft JhengHei", sans-serif';
+  const fDateBadge = () => mobFont() ? 'bold 11.5px Consolas, monospace' : 'bold 13.5px Consolas, monospace';
+
   function renderAll() {
     const rng = getViewRange();
     if (rng.len === 0) return;
@@ -1631,7 +1642,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     }
 
     ctx.strokeStyle = 'rgba(30,41,59,0.7)'; ctx.lineWidth = 1;
-    ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 14.5px Consolas, monospace';
+    ctx.fillStyle = '#f8fafc'; ctx.font = fAxisMain();
     for (let t = 0; t <= 4; t++) {
       const y = MAIN_PAD_T + ((mainH - MAIN_PAD_T - MAIN_PAD_B) * t) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(chartW - padR, y); ctx.stroke();
@@ -1659,7 +1670,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         ctx.save(); ctx.strokeStyle = lCol; ctx.setLineDash([2, 3]); ctx.globalAlpha = 0.45;
         ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(chartW - padR, ly); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.fillStyle = lCol; ctx.fillRect(axX, ly - 11, AXIS_W - 2, 22);
-        ctx.fillStyle = '#090e1a'; ctx.font = 'bold 13.5px Consolas, monospace';
+        ctx.fillStyle = '#090e1a'; ctx.font = fAxisBadge();
         ctx.fillText(formatAxisLabel(lastBar.close), axX + 5, ly + 5); ctx.restore();
       }
     }
@@ -1715,7 +1726,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       if (hoverPane === 'main' && hoverY != null && hoverY >= MAIN_PAD_T && hoverY <= mainH - MAIN_PAD_B) {
         ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(chartW - padR, hoverY); ctx.stroke();
         ctx.setLineDash([]); ctx.fillStyle = '#38bdf8'; ctx.fillRect(axX, hoverY - 11, AXIS_W - 2, 22);
-        ctx.fillStyle = '#090e1a'; ctx.font = 'bold 13.5px Consolas, monospace';
+        ctx.fillStyle = '#090e1a'; ctx.font = fAxisBadge();
         ctx.fillText(formatAxisLabel(priceForY(hoverY)), axX + 5, hoverY + 5);
       }
       ctx.restore();
@@ -1728,7 +1739,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     const drawDateAxis = (targetCtx, targetH) => {
       targetCtx.save();
       targetCtx.fillStyle = '#f8fafc';
-      targetCtx.font = 'bold 14.5px Consolas, "Microsoft JhengHei", sans-serif';
+      targetCtx.font = fDateAxis();
       targetCtx.textAlign = 'center';
       const minGap = tf.endsWith('m') ? 104 : 68;
       let lastDrawnX = -9999;
@@ -1766,7 +1777,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         const hx = xForIdx(hoverIdx, rng);
         const rawDt = formatFutureDate(hoverIdx);
         const dtTxt = tf.endsWith('m') ? rawDt.slice(5) : rawDt;
-        targetCtx.font = 'bold 13.5px Consolas, monospace';
+        targetCtx.font = fDateBadge();
         const tw = targetCtx.measureText(dtTxt).width + 14;
         const bx = Math.max(padL, Math.min(chartW - padR - tw, hx - tw / 2));
         targetCtx.fillStyle = '#38bdf8'; targetCtx.fillRect(bx, targetH - 25, tw, 22);
@@ -1807,7 +1818,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     if (subType === 'kd' || subType === 'rsi') {
       ySubFn = (v) => SUB_PAD_T + sPlotH - (Math.max(0, Math.min(100, v)) / 100) * sPlotH;
       const levels = subType === 'kd' ? [20, 50, 80] : [30, 50, 70];
-      sctx.font = 'bold 13.5px Consolas, monospace';
+      sctx.font = fAxisSub();
       for (const lv of levels) {
         const y = ySubFn(lv);
         if (cfg.showLevels !== false) {
@@ -1846,7 +1857,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       }
       if (cfg.showDif) drawArrLine(sc.dif, cfg.difColor, cfg.difWidth, cfg.difDash);
       if (cfg.showDea) drawArrLine(sc.dea, cfg.deaColor, cfg.deaWidth, cfg.deaDash);
-      sctx.fillStyle = '#f8fafc'; sctx.font = 'bold 13.5px Consolas, monospace';
+      sctx.fillStyle = '#f8fafc'; sctx.font = fAxisSub();
       sctx.fillText(maxAbs.toFixed(1), axX + 6, SUB_PAD_T + 10);
       sctx.fillText((-maxAbs).toFixed(1), axX + 6, SUB_PAD_T + sPlotH);
     } else if (subType === 'bias') {
@@ -1869,7 +1880,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         sctx.setLineDash([]);
       }
       if (cfg.showLine) drawArrLine(sc.bias, cfg.lineColor, cfg.lineWidth, cfg.lineDash);
-      sctx.fillStyle = '#f8fafc'; sctx.font = 'bold 13.5px Consolas, monospace';
+      sctx.fillStyle = '#f8fafc'; sctx.font = fAxisSub();
       sctx.fillText(`+${maxAbs.toFixed(1)}%`, axX + 6, SUB_PAD_T + 10);
       sctx.fillText('0%', axX + 6, yZ + 5);
       sctx.fillText(`-${maxAbs.toFixed(1)}%`, axX + 6, SUB_PAD_T + sPlotH);
@@ -1886,7 +1897,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       }
       sctx.globalAlpha = 1;
       if (cfg.showMa) drawArrLine(sc.ma, cfg.maColor, cfg.maWidth, cfg.maDash);
-      sctx.fillStyle = '#f8fafc'; sctx.font = 'bold 13.5px Consolas, monospace';
+      sctx.fillStyle = '#f8fafc'; sctx.font = fAxisSub();
       sctx.fillText(fmtInt(maxV), axX + 6, SUB_PAD_T + 12);
     }
 

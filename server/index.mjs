@@ -645,7 +645,7 @@ const server = http.createServer(async (req, res) => {
       const q = String(body.q || '').trim().toLowerCase();
       const sortBy = body.sortBy || 'ret5d';
       const sortDir = body.sortDir === 'asc' ? 1 : -1;
-      const conditions = Array.isArray(body.conditions) ? body.conditions.slice(0, 5) : [];
+      const conditions = Array.isArray(body.conditions) ? body.conditions.slice(0, 4) : [];
 
       // Lazy per-dataDate cached feature computation for lightning-fast screening
       if (!globalThis.__lightningCache || globalThis.__lightningCache.dataDate !== DB.meta.dataDate) {
@@ -658,24 +658,25 @@ const server = http.createServer(async (req, res) => {
           }
           return cnt;
         };
+        const needDiskFallback = DB.securities.some(s => s.close != null && !s.screener);
         let histFileSet = new Set();
-        try {
-          histFileSet = new Set(await fs.readdir(HIST_DIR));
-        } catch {}
         const histMap = new Map();
-        const toLoad = DB.securities.filter(s => histFileSet.has(`${s.code}.json`));
-        const BATCH = 40;
-        for (let bi = 0; bi < toLoad.length; bi += BATCH) {
-          const chunk = toLoad.slice(bi, bi + BATCH);
-          await Promise.all(chunk.map(async (s) => {
-            try {
-              const rawH = await fs.readFile(path.join(HIST_DIR, `${s.code}.json`), 'utf8');
-              const parsed = JSON.parse(rawH);
-              if (Array.isArray(parsed?.bars) && parsed.bars.length >= 25) {
-                histMap.set(s.code, parsed.bars);
-              }
-            } catch {}
-          }));
+        if (needDiskFallback && !DB.securities.some(s => s.screener)) {
+          try { histFileSet = new Set(await fs.readdir(HIST_DIR)); } catch {}
+          const toLoad = DB.securities.filter(s => histFileSet.has(`${s.code}.json`));
+          const BATCH = 40;
+          for (let bi = 0; bi < toLoad.length; bi += BATCH) {
+            const chunk = toLoad.slice(bi, bi + BATCH);
+            await Promise.all(chunk.map(async (s) => {
+              try {
+                const rawH = await fs.readFile(path.join(HIST_DIR, `${s.code}.json`), 'utf8');
+                const parsed = JSON.parse(rawH);
+                if (Array.isArray(parsed?.bars) && parsed.bars.length >= 25) {
+                  histMap.set(s.code, parsed.bars);
+                }
+              } catch {}
+            }));
+          }
         }
 
         const map = new Map();

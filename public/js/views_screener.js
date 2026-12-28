@@ -100,7 +100,7 @@ const COND_CATALOG = {
   }
 };
 
-const SLOT_NAMES = ['條件一', '條件二', '條件三', '條件四', '條件五'];
+const SLOT_NAMES = ['條件一', '條件二', '條件三', '條件四'];
 
 let lightningState = {
   scope: 'all',
@@ -111,10 +111,10 @@ let lightningState = {
     { cat: 'tech', type: 'ma_bull', param: '5_20_60' },
     { cat: 'none', type: '', param: '' },
     { cat: 'none', type: '', param: '' },
-    { cat: 'none', type: '', param: '' },
     { cat: 'none', type: '', param: '' }
   ]
 };
+let lastLightningData = null;
 
 function renderConditionSlotHtml(slot, idx) {
   const catDef = COND_CATALOG[slot.cat];
@@ -142,17 +142,20 @@ function renderConditionSlotHtml(slot, idx) {
   `;
 }
 
-export async function renderMaScreenerView(container, navigateFn) {
+export async function renderMaScreenerView(container, navigateFn, skipFetch = false) {
   const topbar = document.getElementById('global-topbar');
   if (topbar) topbar.classList.remove('hidden');
 
-  container.innerHTML = `<div class="card">正在執行閃電選股條件掃描…</div>`;
-  let data;
-  try {
-    data = await apiPost('/api/lightning-screener', lightningState);
-  } catch (err) {
-    container.innerHTML = `<div class="card" style="color:#fda4af;">閃電選股載入失敗：${esc(err?.message || '請稍後再試')}</div>`;
-    return;
+  let data = lastLightningData;
+  if (!skipFetch || !data) {
+    container.innerHTML = `<div class="card">正在執行閃電選股條件掃描…</div>`;
+    try {
+      data = await apiPost('/api/lightning-screener', lightningState);
+      lastLightningData = data;
+    } catch (err) {
+      container.innerHTML = `<div class="card" style="color:#fda4af;">閃電選股載入失敗：${esc(err?.message || '請稍後再試')}</div>`;
+      return;
+    }
   }
 
   container.innerHTML = `
@@ -160,7 +163,7 @@ export async function renderMaScreenerView(container, navigateFn) {
       <div class="card-header">
         <div>
           <h2 class="card-title" style="font-size:21px;">⚡ 閃電選股</h2>
-          <div class="card-sub">盤後資料日期：<strong>${esc(data.dataDate)}</strong> ｜ 自由組合最多 5 項條件（技術指標 / 價量指標 / 籌碼指標）</div>
+          <div class="card-sub">盤後資料日期：<strong>${esc(data.dataDate)}</strong> ｜ 自由組合最多 4 項條件（技術指標 / 價量指標 / 籌碼指標）</div>
         </div>
         <span class="badge" style="background:rgba(245,158,11,0.16);color:#fde68a;">篩選結果僅供研究參考・非投資買賣建議</span>
       </div>
@@ -281,7 +284,7 @@ export async function renderMaScreenerView(container, navigateFn) {
       const firstType = COND_CATALOG[cat].types[0];
       lightningState.conditions[idx] = { cat, type: firstType.id, param: firstType.params[0][0] };
     }
-    renderMaScreenerView(container, navigateFn);
+    renderMaScreenerView(container, navigateFn, true);
   }));
 
   container.querySelectorAll('.ls-type-sel').forEach(sel => sel.addEventListener('change', () => {
@@ -290,7 +293,7 @@ export async function renderMaScreenerView(container, navigateFn) {
     const tObj = COND_CATALOG[cat]?.types.find(t => t.id === sel.value);
     lightningState.conditions[idx].type = sel.value;
     lightningState.conditions[idx].param = tObj ? tObj.params[0][0] : '';
-    renderMaScreenerView(container, navigateFn);
+    renderMaScreenerView(container, navigateFn, true);
   }));
 
   container.querySelectorAll('.ls-param-sel').forEach(sel => sel.addEventListener('change', () => {

@@ -185,6 +185,11 @@ const DEFAULT_SUB_CFG = {
     showLine: true, lineColor: '#f472b6', lineWidth: 1.8, lineDash: 'solid',
     showLevels: true, levelColor: '#475569'
   },
+  bias: {
+    period: 20,
+    showLine: true, lineColor: '#34d399', lineWidth: 1.8, lineDash: 'solid',
+    showLevels: true, levelColor: '#475569'
+  },
   vol: {
     maPeriod: 5,
     upColor: '#fb7185', downColor: '#34d399',
@@ -285,6 +290,21 @@ function computeCustomSubSeries(series, subType, cfg) {
       }
     }
     return { rsi };
+  }
+  if (subType === 'bias') {
+    const p = Math.max(2, Math.min(200, Math.round(Number(cfg.period) || 20)));
+    const bias = new Array(n).fill(null);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const c = series[i].close;
+      sum += c;
+      if (i >= p) sum -= series[i - p].close;
+      if (i >= p - 1) {
+        const ma = sum / p;
+        if (ma > 0) bias[i] = ((c - ma) / ma) * 100;
+      }
+    }
+    return { bias };
   }
   // volume + MA
   const mp = Math.max(2, Math.min(200, Math.round(Number(cfg.maPeriod) || 5)));
@@ -734,6 +754,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
                   <option value="kd" ${subType === 'kd' ? 'selected' : ''}>KD (${subCfg.kd.kPeriod}, ${subCfg.kd.kSmooth}, ${subCfg.kd.dSmooth})</option>
                   <option value="macd" ${subType === 'macd' ? 'selected' : ''}>MACD (${subCfg.macd.fast}, ${subCfg.macd.slow}, ${subCfg.macd.signal})</option>
                   <option value="rsi" ${subType === 'rsi' ? 'selected' : ''}>RSI (${subCfg.rsi.period})</option>
+                  <option value="bias" ${subType === 'bias' ? 'selected' : ''}>乖離率 BIAS (${subCfg.bias.period})</option>
                   <option value="vol" ${subType === 'vol' ? 'selected' : ''}>成交量 (MA${subCfg.vol.maPeriod})</option>
                 </select>
                 <button type="button" id="tv-sub-cfg-btn" class="tv-sub-cfg-btn" title="調整副圖指標參數與樣式">⚙</button>
@@ -1458,10 +1479,12 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     const oKd = sel.querySelector('option[value="kd"]');
     const oMacd = sel.querySelector('option[value="macd"]');
     const oRsi = sel.querySelector('option[value="rsi"]');
+    const oBias = sel.querySelector('option[value="bias"]');
     const oVol = sel.querySelector('option[value="vol"]');
     if (oKd) oKd.textContent = `KD (${subCfg.kd.kPeriod}, ${subCfg.kd.kSmooth}, ${subCfg.kd.dSmooth})`;
     if (oMacd) oMacd.textContent = `MACD (${subCfg.macd.fast}, ${subCfg.macd.slow}, ${subCfg.macd.signal})`;
     if (oRsi) oRsi.textContent = `RSI (${subCfg.rsi.period})`;
+    if (oBias) oBias.textContent = `乖離率 BIAS (${subCfg.bias.period})`;
     if (oVol) oVol.textContent = `成交量 (MA${subCfg.vol.maPeriod})`;
   }
 
@@ -1508,6 +1531,9 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       subIndVals.innerHTML = `${cfg.showK ? `<span style="color:${esc(cfg.kColor)};">K ${fmtNum(sc.k[idx], 1, '—')}</span>` : ''} ${cfg.showD ? `<span style="color:${esc(cfg.dColor)};">D ${fmtNum(sc.d[idx], 1, '—')}</span>` : ''}`;
     } else if (subType === 'rsi') {
       subIndVals.innerHTML = cfg.showLine ? `<span style="color:${esc(cfg.lineColor)};">RSI(${cfg.period}) ${fmtNum(sc.rsi[idx], 1, '—')}</span>` : '';
+    } else if (subType === 'bias') {
+      const bv = sc.bias[idx];
+      subIndVals.innerHTML = cfg.showLine ? `<span style="color:${esc(cfg.lineColor)};">BIAS(${cfg.period}) ${bv != null ? `${bv >= 0 ? '+' : ''}${bv.toFixed(2)}%` : '—'}</span>` : '';
     } else if (subType === 'macd') {
       const hVal = sc.hist[idx];
       subIndVals.innerHTML = `${cfg.showDif ? `<span style="color:${esc(cfg.difColor)};">DIF ${fmtNum(sc.dif[idx], 2, '—')}</span>` : ''} ${cfg.showDea ? `<span style="color:${esc(cfg.deaColor)};">DEA ${fmtNum(sc.dea[idx], 2, '—')}</span>` : ''} ${cfg.showHist ? `<span style="color:${(hVal || 0) >= 0 ? esc(cfg.upColor) : esc(cfg.downColor)};">柱 ${fmtNum(hVal, 2, '—')}</span>` : ''}`;
@@ -1823,6 +1849,30 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       sctx.fillStyle = '#f1f5f9'; sctx.font = 'bold 12px Consolas, monospace';
       sctx.fillText(maxAbs.toFixed(1), axX + 6, SUB_PAD_T + 8);
       sctx.fillText((-maxAbs).toFixed(1), axX + 6, SUB_PAD_T + sPlotH);
+    } else if (subType === 'bias') {
+      let maxAbs = 5;
+      for (let i = rng.start; i < dataEnd; i++) {
+        const v = sc.bias[i];
+        if (v != null && Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+      }
+      maxAbs *= 1.15;
+      ySubFn = (v) => SUB_PAD_T + sPlotH / 2 - (v / maxAbs) * (sPlotH / 2);
+      const yZ = ySubFn(0);
+      if (cfg.showLevels !== false) {
+        sctx.strokeStyle = cfg.levelColor || '#475569';
+        sctx.setLineDash([3, 3]);
+        for (const lv of [5, 0, -5]) {
+          if (Math.abs(lv) > maxAbs) continue;
+          const yl = ySubFn(lv);
+          sctx.beginPath(); sctx.moveTo(padL, yl); sctx.lineTo(chartW - padR, yl); sctx.stroke();
+        }
+        sctx.setLineDash([]);
+      }
+      if (cfg.showLine) drawArrLine(sc.bias, cfg.lineColor, cfg.lineWidth, cfg.lineDash);
+      sctx.fillStyle = '#f1f5f9'; sctx.font = 'bold 12px Consolas, monospace';
+      sctx.fillText(`+${maxAbs.toFixed(1)}%`, axX + 6, SUB_PAD_T + 8);
+      sctx.fillText('0%', axX + 6, yZ + 4);
+      sctx.fillText(`-${maxAbs.toFixed(1)}%`, axX + 6, SUB_PAD_T + sPlotH);
     } else {
       let maxV = 1;
       for (let i = rng.start; i < dataEnd; i++) if ((series[i]?.volumeLots || 0) > maxV) maxV = series[i].volumeLots;
@@ -2820,6 +2870,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         imBody.innerHTML = `
           <div class="tv-im-row"><span>RSI 週期 (Length)</span><input type="number" min="2" max="200" data-draft-num="period" value="${imDraft.period}" class="tv-im-num" /></div>
         `;
+      } else if (subType === 'bias') {
+        imBody.innerHTML = `
+          <div class="tv-im-row"><span>乖離率週期 (均線天數)</span><input type="number" min="2" max="200" data-draft-num="period" value="${imDraft.period}" class="tv-im-num" /></div>
+        `;
       } else {
         imBody.innerHTML = `
           <div class="tv-im-row"><span>均量線週期 (MA length)</span><input type="number" min="2" max="200" data-draft-num="maPeriod" value="${imDraft.maPeriod}" class="tv-im-num" /></div>
@@ -2841,6 +2895,10 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         imBody.innerHTML =
           styleRowHtml('RSI 曲線', 'showLine', 'lineColor', 'lineWidth', 'lineDash') +
           styleRowHtml('水平參考線 (30/50/70)', 'showLevels', 'levelColor', null, null);
+      } else if (subType === 'bias') {
+        imBody.innerHTML =
+          styleRowHtml('乖離率曲線 (%)', 'showLine', 'lineColor', 'lineWidth', 'lineDash') +
+          styleRowHtml('水平參考線 (-5%/0%/+5%)', 'showLevels', 'levelColor', null, null);
       } else {
         imBody.innerHTML =
           styleRowHtml('上漲量柱', null, 'upColor', null, null) +
@@ -2860,7 +2918,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   };
 
   const openIndModal = () => {
-    const names = { kd: 'KD 指標設定', macd: 'MACD 指標設定', rsi: 'RSI 指標設定', vol: '成交量 指標設定' };
+    const names = { kd: 'KD 指標設定', macd: 'MACD 指標設定', rsi: 'RSI 指標設定', bias: '乖離率 BIAS 設定', vol: '成交量 指標設定' };
     if (imTitle) imTitle.textContent = names[subType] || '指標設定';
     imDraft = cloneSubCfg(subCfg[subType]);
     imTab = 'inputs';

@@ -4,6 +4,139 @@ import { mountAutocomplete } from './autocomplete.js';
 const STORAGE_DRAW_PREFIX = 'sak_tv_drawings_v1_';
 const STORAGE_SPLIT_KEY = 'sak_tv_main_ratio_v1';
 const STORAGE_SHOW_SUB_KEY = 'sak_tv_show_sub_v1';
+const STORAGE_SUB_CFG_KEY = 'sak_tv_sub_cfg_v1';
+
+const DEFAULT_SUB_CFG = {
+  kd: {
+    kPeriod: 9, kSmooth: 3, dSmooth: 3,
+    showK: true, kColor: '#38bdf8', kWidth: 1.7, kDash: 'solid',
+    showD: true, dColor: '#fbbf24', dWidth: 1.7, dDash: 'solid',
+    showLevels: true, levelColor: '#475569'
+  },
+  macd: {
+    fast: 12, slow: 26, signal: 9,
+    showDif: true, difColor: '#38bdf8', difWidth: 1.6, difDash: 'solid',
+    showDea: true, deaColor: '#fbbf24', deaWidth: 1.6, deaDash: 'solid',
+    showHist: true, upColor: '#fb7185', downColor: '#34d399'
+  },
+  rsi: {
+    period: 14,
+    showLine: true, lineColor: '#f472b6', lineWidth: 1.8, lineDash: 'solid',
+    showLevels: true, levelColor: '#475569'
+  },
+  vol: {
+    maPeriod: 5,
+    upColor: '#fb7185', downColor: '#34d399',
+    showMa: true, maColor: '#fbbf24', maWidth: 1.5, maDash: 'solid'
+  }
+};
+
+function cloneSubCfg(src) {
+  return JSON.parse(JSON.stringify(src));
+}
+
+function loadSubCfg() {
+  const base = cloneSubCfg(DEFAULT_SUB_CFG);
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_SUB_CFG_KEY));
+    if (saved && typeof saved === 'object') {
+      for (const k of Object.keys(base)) {
+        if (saved[k] && typeof saved[k] === 'object') {
+          base[k] = { ...base[k], ...saved[k] };
+        }
+      }
+    }
+  } catch {}
+  return base;
+}
+
+function dashArrayFor(style) {
+  if (style === 'dashed') return [6, 4];
+  if (style === 'dotted') return [2, 3];
+  return [];
+}
+
+function computeCustomSubSeries(series, subType, cfg) {
+  const n = series.length;
+  if (subType === 'kd') {
+    const kp = Math.max(2, Math.min(200, Math.round(Number(cfg.kPeriod) || 9)));
+    const ks = Math.max(1, Math.min(50, Math.round(Number(cfg.kSmooth) || 3)));
+    const ds = Math.max(1, Math.min(50, Math.round(Number(cfg.dSmooth) || 3)));
+    const kArr = new Array(n).fill(null);
+    const dArr = new Array(n).fill(null);
+    let prevK = 50, prevD = 50;
+    for (let i = 0; i < n; i++) {
+      if (i < kp - 1) continue;
+      let hi = -Infinity, lo = Infinity;
+      for (let j = i - kp + 1; j <= i; j++) {
+        const b = series[j];
+        if (b.high > hi) hi = b.high;
+        if (b.low < lo) lo = b.low;
+      }
+      const rsv = hi > lo ? ((series[i].close - lo) / (hi - lo)) * 100 : 50;
+      prevK = (prevK * (ks - 1) + rsv) / ks;
+      prevD = (prevD * (ds - 1) + prevK) / ds;
+      kArr[i] = prevK;
+      dArr[i] = prevD;
+    }
+    return { k: kArr, d: dArr };
+  }
+  if (subType === 'macd') {
+    const fastP = Math.max(2, Math.min(200, Math.round(Number(cfg.fast) || 12)));
+    const slowP = Math.max(fastP + 1, Math.min(250, Math.round(Number(cfg.slow) || 26)));
+    const sigP = Math.max(2, Math.min(100, Math.round(Number(cfg.signal) || 9)));
+    const kF = 2 / (fastP + 1), kS = 2 / (slowP + 1), kSig = 2 / (sigP + 1);
+    const dif = new Array(n).fill(null);
+    const dea = new Array(n).fill(null);
+    const hist = new Array(n).fill(null);
+    let emaF = null, emaS = null, emaSig = null;
+    for (let i = 0; i < n; i++) {
+      const c = series[i].close;
+      emaF = emaF == null ? c : c * kF + emaF * (1 - kF);
+      emaS = emaS == null ? c : c * kS + emaS * (1 - kS);
+      if (i >= slowP - 1) {
+        const dv = emaF - emaS;
+        dif[i] = dv;
+        emaSig = emaSig == null ? dv : dv * kSig + emaSig * (1 - kSig);
+        dea[i] = emaSig;
+        hist[i] = dv - emaSig;
+      }
+    }
+    return { dif, dea, hist };
+  }
+  if (subType === 'rsi') {
+    const p = Math.max(2, Math.min(200, Math.round(Number(cfg.period) || 14)));
+    const rsi = new Array(n).fill(null);
+    let avgG = 0, avgL = 0;
+    for (let i = 1; i < n; i++) {
+      const ch = series[i].close - series[i - 1].close;
+      const g = Math.max(0, ch), l = Math.max(0, -ch);
+      if (i <= p) {
+        avgG += g; avgL += l;
+        if (i === p) {
+          avgG /= p; avgL /= p;
+          rsi[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+        }
+      } else {
+        avgG = (avgG * (p - 1) + g) / p;
+        avgL = (avgL * (p - 1) + l) / p;
+        rsi[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+      }
+    }
+    return { rsi };
+  }
+  // volume + MA
+  const mp = Math.max(2, Math.min(200, Math.round(Number(cfg.maPeriod) || 5)));
+  const ma = new Array(n).fill(null);
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const v = series[i].volumeLots || 0;
+    sum += v;
+    if (i >= mp) sum -= (series[i - mp].volumeLots || 0);
+    if (i >= mp - 1) ma[i] = sum / mp;
+  }
+  return { ma };
+}
 
 // 20 curated colors in a 4x5 palette popup
 const DRAW_COLORS_20 = [
@@ -65,7 +198,6 @@ const TOOL_GROUPS = [
     label: '文字與筆記',
     tools: [
       { id: 'text', name: '文字 (直接點圖輸入)', pts: 1 },
-      { id: 'note', name: '筆記方框', pts: 1 },
       { id: 'pricenote', name: '價格筆記 (帶拉線)', pts: 1 }
     ]
   }
@@ -199,6 +331,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
 
   let indFlags = { ma5: true, ma20: true, ma60: true, bb: false };
   let subType = 'kd';
+  let subCfg = loadSubCfg();
+  let subCalcCache = { key: '', data: null };
   let activeTool = 'cursor';
   let activeColor = DRAW_COLORS_20[0];
   let openFlyoutId = null;
@@ -439,11 +573,12 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
               <div class="tv-sub-legend-left">
                 <span class="tv-legend-title">副圖：</span>
                 <select id="tv-sub-sel" class="tv-inline-select">
-                  <option value="kd" ${subType === 'kd' ? 'selected' : ''}>KD (9, 3, 3)</option>
-                  <option value="macd" ${subType === 'macd' ? 'selected' : ''}>MACD (12, 26, 9)</option>
-                  <option value="rsi" ${subType === 'rsi' ? 'selected' : ''}>RSI (14)</option>
-                  <option value="vol" ${subType === 'vol' ? 'selected' : ''}>成交量 (張)</option>
+                  <option value="kd" ${subType === 'kd' ? 'selected' : ''}>KD (${subCfg.kd.kPeriod}, ${subCfg.kd.kSmooth}, ${subCfg.kd.dSmooth})</option>
+                  <option value="macd" ${subType === 'macd' ? 'selected' : ''}>MACD (${subCfg.macd.fast}, ${subCfg.macd.slow}, ${subCfg.macd.signal})</option>
+                  <option value="rsi" ${subType === 'rsi' ? 'selected' : ''}>RSI (${subCfg.rsi.period})</option>
+                  <option value="vol" ${subType === 'vol' ? 'selected' : ''}>成交量 (MA${subCfg.vol.maPeriod})</option>
                 </select>
+                <button type="button" id="tv-sub-cfg-btn" class="tv-sub-cfg-btn" title="調整副圖指標參數與樣式">⚙</button>
                 <span id="tv-sub-ind-vals" class="tv-ind-vals"></span>
               </div>
               <button type="button" id="tv-sub-close-btn" class="tv-sub-close-btn" title="關閉／刪除副圖（只留 K 線圖）">✕</button>
@@ -481,6 +616,27 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
               <button type="button" class="tv-sm-item" data-sm-mode="log"><span class="tv-sm-chk" id="chk-log"></span><span>對數</span><kbd>Alt+L</kbd></button>
               <div class="tv-sm-sep"></div>
               <button type="button" class="tv-sm-item" data-sm-act="axis-side"><span id="lbl-axis-side">將刻度移至左側</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- TradingView-style Sub-Indicator Settings Modal (輸入 / 樣式) -->
+      <div id="tv-ind-modal" class="tv-ind-modal-overlay hidden">
+        <div class="tv-ind-modal" role="dialog" aria-modal="true">
+          <div class="tv-ind-modal-head">
+            <strong id="tv-im-title">指標設定</strong>
+            <button type="button" id="tv-im-close" class="tv-im-close-btn" aria-label="關閉">✕</button>
+          </div>
+          <div class="tv-ind-modal-tabs">
+            <button type="button" class="tv-im-tab active" data-im-tab="inputs">輸入</button>
+            <button type="button" class="tv-im-tab" data-im-tab="style">樣式</button>
+          </div>
+          <div id="tv-im-body" class="tv-ind-modal-body"></div>
+          <div class="tv-ind-modal-foot">
+            <button type="button" id="tv-im-reset" class="ghost-btn sm">預設值</button>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="tv-im-cancel" class="ghost-btn sm">取消</button>
+              <button type="button" id="tv-im-ok" class="btn sm">確認</button>
             </div>
           </div>
         </div>
@@ -1041,6 +1197,28 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     ctx.restore();
   }
 
+  function getSubCalc() {
+    const cfg = subCfg[subType];
+    const key = `${subType}|${series.length}|${series[series.length - 1]?.date || ''}|${JSON.stringify(cfg)}`;
+    if (subCalcCache.key !== key) {
+      subCalcCache = { key, data: computeCustomSubSeries(series, subType, cfg) };
+    }
+    return subCalcCache.data;
+  }
+
+  function refreshSubSelectLabels() {
+    const sel = root.querySelector('#tv-sub-sel');
+    if (!sel) return;
+    const oKd = sel.querySelector('option[value="kd"]');
+    const oMacd = sel.querySelector('option[value="macd"]');
+    const oRsi = sel.querySelector('option[value="rsi"]');
+    const oVol = sel.querySelector('option[value="vol"]');
+    if (oKd) oKd.textContent = `KD (${subCfg.kd.kPeriod}, ${subCfg.kd.kSmooth}, ${subCfg.kd.dSmooth})`;
+    if (oMacd) oMacd.textContent = `MACD (${subCfg.macd.fast}, ${subCfg.macd.slow}, ${subCfg.macd.signal})`;
+    if (oRsi) oRsi.textContent = `RSI (${subCfg.rsi.period})`;
+    if (oVol) oVol.textContent = `成交量 (MA${subCfg.vol.maPeriod})`;
+  }
+
   function updateLegendAndOhlc(rng) {
     const rawIdx = hoverIdx != null ? hoverIdx : (pinnedIdx != null ? pinnedIdx : Math.max(0, Math.min(rng.end, series.length) - 1));
     const idx = Math.max(0, Math.min(series.length - 1, rawIdx));
@@ -1067,10 +1245,18 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     if (indFlags.bb) parts.push(`<span style="color:#a78bfa;">BB ${formatPrice(st.bbUpper)} / ${formatPrice(st.bbLower)}</span>`);
     mainIndVals.innerHTML = parts.join(' ');
 
-    if (subType === 'kd') subIndVals.innerHTML = `<span style="color:#38bdf8;">K ${fmtNum(st.k, 1, '—')}</span> <span style="color:#fbbf24;">D ${fmtNum(st.d, 1, '—')}</span>`;
-    else if (subType === 'rsi') subIndVals.innerHTML = `<span style="color:#f472b6;">RSI14 ${fmtNum(st.rsi14, 1, '—')}</span>`;
-    else if (subType === 'macd') subIndVals.innerHTML = `<span style="color:#38bdf8;">DIF ${fmtNum(st.dif, 2, '—')}</span> <span style="color:#fbbf24;">DEA ${fmtNum(st.dea, 2, '—')}</span> <span class="${(st.macdHist || 0) >= 0 ? 'up' : 'down'}">柱 ${fmtNum(st.macdHist, 2, '—')}</span>`;
-    else subIndVals.innerHTML = `<span style="color:#cbd5e1;">${fmtInt(st.volumeLots)} 張</span>`;
+    const sc = getSubCalc();
+    const cfg = subCfg[subType];
+    if (subType === 'kd') {
+      subIndVals.innerHTML = `${cfg.showK ? `<span style="color:${esc(cfg.kColor)};">K ${fmtNum(sc.k[idx], 1, '—')}</span>` : ''} ${cfg.showD ? `<span style="color:${esc(cfg.dColor)};">D ${fmtNum(sc.d[idx], 1, '—')}</span>` : ''}`;
+    } else if (subType === 'rsi') {
+      subIndVals.innerHTML = cfg.showLine ? `<span style="color:${esc(cfg.lineColor)};">RSI(${cfg.period}) ${fmtNum(sc.rsi[idx], 1, '—')}</span>` : '';
+    } else if (subType === 'macd') {
+      const hVal = sc.hist[idx];
+      subIndVals.innerHTML = `${cfg.showDif ? `<span style="color:${esc(cfg.difColor)};">DIF ${fmtNum(sc.dif[idx], 2, '—')}</span>` : ''} ${cfg.showDea ? `<span style="color:${esc(cfg.deaColor)};">DEA ${fmtNum(sc.dea[idx], 2, '—')}</span>` : ''} ${cfg.showHist ? `<span style="color:${(hVal || 0) >= 0 ? esc(cfg.upColor) : esc(cfg.downColor)};">柱 ${fmtNum(hVal, 2, '—')}</span>` : ''}`;
+    } else {
+      subIndVals.innerHTML = `<span style="color:#cbd5e1;">${fmtInt(st.volumeLots)} 張</span>${cfg.showMa ? ` <span style="color:${esc(cfg.maColor)};">MA${cfg.maPeriod} ${fmtInt(sc.ma[idx] || 0)}</span>` : ''}`;
+    }
 
     const modeLabels = { normal: '常規', percent: '百分比', index100: '基準100', log: '對數' };
     scaleBadge.textContent = `${modeLabels[scaleMode]}${invertScale ? '・翻轉' : ''}`;
@@ -1213,7 +1399,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
 
     if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
       const hx = xForIdx(hoverIdx, rng);
-      ctx.save(); ctx.strokeStyle = 'rgba(226,232,240,0.18)'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      ctx.save(); ctx.strokeStyle = 'rgba(241,245,249,0.58)'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(hx, MAIN_PAD_T); ctx.lineTo(hx, mainH - MAIN_PAD_B); ctx.stroke();
       if (hoverPane === 'main' && hoverY != null && hoverY >= MAIN_PAD_T && hoverY <= mainH - MAIN_PAD_B) {
         ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(chartW - padR, hoverY); ctx.stroke();
@@ -1290,65 +1476,81 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     sctx.clearRect(0, 0, chartW, subH);
     const sPlotH = subH - SUB_PAD_T - SUB_PAD_B;
 
+    const sc = getSubCalc();
+    const cfg = subCfg[subType];
+    const drawArrLine = (arr, color, width = 1.7, dashStyle = 'solid') => {
+      sctx.save();
+      sctx.strokeStyle = color; sctx.lineWidth = Number(width) || 1.6;
+      sctx.setLineDash(dashArrayFor(dashStyle));
+      sctx.beginPath(); let st = false;
+      for (let i = rng.start; i < dataEnd; i++) {
+        const v = arr[i]; if (v == null || !Number.isFinite(v)) continue;
+        const x = xForIdx(i, rng), y = ySubFn(v);
+        if (!st) { sctx.moveTo(x, y); st = true; } else sctx.lineTo(x, y);
+      }
+      sctx.stroke();
+      sctx.restore();
+    };
+    let ySubFn = (v) => v;
+
     if (subType === 'kd' || subType === 'rsi') {
-      const ySub = (v) => SUB_PAD_T + sPlotH - (Math.max(0, Math.min(100, v)) / 100) * sPlotH;
+      ySubFn = (v) => SUB_PAD_T + sPlotH - (Math.max(0, Math.min(100, v)) / 100) * sPlotH;
       const levels = subType === 'kd' ? [20, 50, 80] : [30, 50, 70];
       sctx.font = 'bold 12px Consolas, monospace';
       for (const lv of levels) {
-        const y = ySub(lv);
-        sctx.strokeStyle = '#334155'; sctx.setLineDash([3, 3]);
-        sctx.beginPath(); sctx.moveTo(padL, y); sctx.lineTo(chartW - padR, y); sctx.stroke();
-        sctx.setLineDash([]); sctx.fillStyle = '#f1f5f9'; sctx.fillText(String(lv), axX + 8, y + 4);
-      }
-      const drawSubLine = (key, color) => {
-        sctx.strokeStyle = color; sctx.lineWidth = 1.7; sctx.beginPath(); let st = false;
-        for (let i = rng.start; i < dataEnd; i++) {
-          const v = series[i]?.[key]; if (v == null) continue;
-          const x = xForIdx(i, rng), y = ySub(v);
-          if (!st) { sctx.moveTo(x, y); st = true; } else sctx.lineTo(x, y);
+        const y = ySubFn(lv);
+        if (cfg.showLevels !== false) {
+          sctx.strokeStyle = cfg.levelColor || '#475569'; sctx.setLineDash([3, 3]);
+          sctx.beginPath(); sctx.moveTo(padL, y); sctx.lineTo(chartW - padR, y); sctx.stroke();
+          sctx.setLineDash([]);
         }
-        sctx.stroke();
-      };
-      if (subType === 'kd') { drawSubLine('k', '#38bdf8'); drawSubLine('d', '#fbbf24'); }
-      else drawSubLine('rsi14', '#f472b6');
+        sctx.fillStyle = '#f1f5f9'; sctx.fillText(String(lv), axX + 8, y + 4);
+      }
+      if (subType === 'kd') {
+        if (cfg.showK) drawArrLine(sc.k, cfg.kColor, cfg.kWidth, cfg.kDash);
+        if (cfg.showD) drawArrLine(sc.d, cfg.dColor, cfg.dWidth, cfg.dDash);
+      } else if (cfg.showLine) {
+        drawArrLine(sc.rsi, cfg.lineColor, cfg.lineWidth, cfg.lineDash);
+      }
     } else if (subType === 'macd') {
       let maxAbs = 0.5;
       for (let i = rng.start; i < dataEnd; i++) {
-        for (const k of ['dif', 'dea', 'macdHist']) if (series[i]?.[k] != null && Math.abs(series[i][k]) > maxAbs) maxAbs = Math.abs(series[i][k]);
+        for (const v of [sc.dif[i], sc.dea[i], sc.hist[i]]) {
+          if (v != null && Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+        }
       }
       maxAbs *= 1.15;
-      const ySub = (v) => SUB_PAD_T + sPlotH / 2 - (v / maxAbs) * (sPlotH / 2);
-      const yZ = ySub(0);
+      ySubFn = (v) => SUB_PAD_T + sPlotH / 2 - (v / maxAbs) * (sPlotH / 2);
+      const yZ = ySubFn(0);
       sctx.strokeStyle = '#475569'; sctx.beginPath(); sctx.moveTo(padL, yZ); sctx.lineTo(chartW - padR, yZ); sctx.stroke();
-      for (let i = rng.start; i < dataEnd; i++) {
-        const h = series[i]?.macdHist; if (h == null) continue;
-        const xc = xForIdx(i, rng), yh = ySub(h);
-        sctx.fillStyle = h >= 0 ? 'rgba(251,113,133,0.85)' : 'rgba(52,211,153,0.85)';
-        sctx.fillRect(xc - candleW / 2, Math.min(yZ, yh), candleW, Math.max(1, Math.abs(yh - yZ)));
-      }
-      const drawSubLine = (key, color) => {
-        sctx.strokeStyle = color; sctx.lineWidth = 1.5; sctx.beginPath(); let st = false;
+      if (cfg.showHist) {
         for (let i = rng.start; i < dataEnd; i++) {
-          const v = series[i]?.[key]; if (v == null) continue;
-          const x = xForIdx(i, rng), y = ySub(v);
-          if (!st) { sctx.moveTo(x, y); st = true; } else sctx.lineTo(x, y);
+          const h = sc.hist[i]; if (h == null) continue;
+          const xc = xForIdx(i, rng), yh = ySubFn(h);
+          sctx.fillStyle = h >= 0 ? cfg.upColor : cfg.downColor;
+          sctx.globalAlpha = 0.85;
+          sctx.fillRect(xc - candleW / 2, Math.min(yZ, yh), candleW, Math.max(1, Math.abs(yh - yZ)));
         }
-        sctx.stroke();
-      };
-      drawSubLine('dif', '#38bdf8'); drawSubLine('dea', '#fbbf24');
+        sctx.globalAlpha = 1;
+      }
+      if (cfg.showDif) drawArrLine(sc.dif, cfg.difColor, cfg.difWidth, cfg.difDash);
+      if (cfg.showDea) drawArrLine(sc.dea, cfg.deaColor, cfg.deaWidth, cfg.deaDash);
       sctx.fillStyle = '#f1f5f9'; sctx.font = 'bold 12px Consolas, monospace';
       sctx.fillText(maxAbs.toFixed(1), axX + 6, SUB_PAD_T + 8);
       sctx.fillText((-maxAbs).toFixed(1), axX + 6, SUB_PAD_T + sPlotH);
     } else {
       let maxV = 1;
       for (let i = rng.start; i < dataEnd; i++) if ((series[i]?.volumeLots || 0) > maxV) maxV = series[i].volumeLots;
-      const ySub = (v) => SUB_PAD_T + sPlotH - (v / maxV) * sPlotH;
+      ySubFn = (v) => SUB_PAD_T + sPlotH - (v / maxV) * sPlotH;
       for (let i = rng.start; i < dataEnd; i++) {
         const b = series[i]; if (!b) continue;
-        const xc = xForIdx(i, rng), yv = ySub(b.volumeLots || 0);
-        sctx.fillStyle = b.close >= b.open ? 'rgba(251,113,133,0.78)' : 'rgba(52,211,153,0.78)';
+        const xc = xForIdx(i, rng), yv = ySubFn(b.volumeLots || 0);
+        sctx.fillStyle = b.close >= b.open ? cfg.upColor : cfg.downColor;
+        sctx.globalAlpha = 0.78;
         sctx.fillRect(xc - candleW / 2, yv, candleW, SUB_PAD_T + sPlotH - yv);
       }
+      sctx.globalAlpha = 1;
+      if (cfg.showMa) drawArrLine(sc.ma, cfg.maColor, cfg.maWidth, cfg.maDash);
       sctx.fillStyle = '#f1f5f9'; sctx.font = 'bold 12px Consolas, monospace';
       sctx.fillText(fmtInt(maxV), axX + 6, SUB_PAD_T + 10);
     }
@@ -1356,7 +1558,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     drawDateAxis(sctx, subH);
     if (hoverIdx != null && hoverIdx >= rng.start && hoverIdx < rng.end) {
       const hx = xForIdx(hoverIdx, rng);
-      sctx.save(); sctx.strokeStyle = 'rgba(226,232,240,0.18)'; sctx.setLineDash([4, 4]);
+      sctx.save(); sctx.strokeStyle = 'rgba(241,245,249,0.58)'; sctx.setLineDash([4, 4]);
       sctx.beginPath(); sctx.moveTo(hx, 0); sctx.lineTo(hx, subH - SUB_PAD_B); sctx.stroke();
       sctx.restore();
     }
@@ -2170,6 +2372,118 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   }));
 
   root.querySelector('#tv-sub-sel')?.addEventListener('change', (e) => { subType = e.target.value; renderAll(); });
+
+  // TradingView-style Sub-Indicator Settings Modal (輸入 / 樣式)
+  const indModal = root.querySelector('#tv-ind-modal');
+  const imTitle = root.querySelector('#tv-im-title');
+  const imBody = root.querySelector('#tv-im-body');
+  let imTab = 'inputs';
+  let imDraft = null;
+
+  const styleRowHtml = (lbl, showKey, colorKey, widthKey, dashKey) => `
+    <div class="tv-im-style-row">
+      <label class="tv-im-check">
+        ${showKey ? `<input type="checkbox" data-draft-chk="${showKey}" ${imDraft[showKey] ? 'checked' : ''} />` : ''}
+        <span>${lbl}</span>
+      </label>
+      <div class="tv-im-style-ctrls">
+        ${colorKey ? `<input type="color" data-draft-val="${colorKey}" value="${esc(imDraft[colorKey])}" class="tv-im-color" />` : ''}
+        ${widthKey ? `<select data-draft-num="${widthKey}" class="tv-im-sel">${[1, 1.5, 2, 3, 4].map(w => `<option value="${w}" ${Number(imDraft[widthKey]) === w ? 'selected' : ''}>${w}px</option>`).join('')}</select>` : ''}
+        ${dashKey ? `<select data-draft-val="${dashKey}" class="tv-im-sel"><option value="solid" ${imDraft[dashKey] === 'solid' ? 'selected' : ''}>實線</option><option value="dashed" ${imDraft[dashKey] === 'dashed' ? 'selected' : ''}>虛線</option><option value="dotted" ${imDraft[dashKey] === 'dotted' ? 'selected' : ''}>點線</option></select>` : ''}
+      </div>
+    </div>
+  `;
+
+  const renderIndModalBody = () => {
+    if (!imDraft || !imBody) return;
+    if (imTab === 'inputs') {
+      if (subType === 'kd') {
+        imBody.innerHTML = `
+          <div class="tv-im-row"><span>K 週期 (RSV length)</span><input type="number" min="2" max="200" data-draft-num="kPeriod" value="${imDraft.kPeriod}" class="tv-im-num" /></div>
+          <div class="tv-im-row"><span>K 平滑 (%K smoothing)</span><input type="number" min="1" max="50" data-draft-num="kSmooth" value="${imDraft.kSmooth}" class="tv-im-num" /></div>
+          <div class="tv-im-row"><span>D 平滑 (%D smoothing)</span><input type="number" min="1" max="50" data-draft-num="dSmooth" value="${imDraft.dSmooth}" class="tv-im-num" /></div>
+        `;
+      } else if (subType === 'macd') {
+        imBody.innerHTML = `
+          <div class="tv-im-row"><span>快線週期 (Fast length)</span><input type="number" min="2" max="200" data-draft-num="fast" value="${imDraft.fast}" class="tv-im-num" /></div>
+          <div class="tv-im-row"><span>慢線週期 (Slow length)</span><input type="number" min="3" max="250" data-draft-num="slow" value="${imDraft.slow}" class="tv-im-num" /></div>
+          <div class="tv-im-row"><span>訊號線週期 (Signal)</span><input type="number" min="2" max="100" data-draft-num="signal" value="${imDraft.signal}" class="tv-im-num" /></div>
+        `;
+      } else if (subType === 'rsi') {
+        imBody.innerHTML = `
+          <div class="tv-im-row"><span>RSI 週期 (Length)</span><input type="number" min="2" max="200" data-draft-num="period" value="${imDraft.period}" class="tv-im-num" /></div>
+        `;
+      } else {
+        imBody.innerHTML = `
+          <div class="tv-im-row"><span>均量線週期 (MA length)</span><input type="number" min="2" max="200" data-draft-num="maPeriod" value="${imDraft.maPeriod}" class="tv-im-num" /></div>
+        `;
+      }
+    } else {
+      if (subType === 'kd') {
+        imBody.innerHTML =
+          styleRowHtml('K 線', 'showK', 'kColor', 'kWidth', 'kDash') +
+          styleRowHtml('D 線', 'showD', 'dColor', 'dWidth', 'dDash') +
+          styleRowHtml('水平參考線 (20/50/80)', 'showLevels', 'levelColor', null, null);
+      } else if (subType === 'macd') {
+        imBody.innerHTML =
+          styleRowHtml('DIF 快線', 'showDif', 'difColor', 'difWidth', 'difDash') +
+          styleRowHtml('DEA 慢線', 'showDea', 'deaColor', 'deaWidth', 'deaDash') +
+          styleRowHtml('柱狀圖 (正值紅)', 'showHist', 'upColor', null, null) +
+          styleRowHtml('柱狀圖 (負值綠)', null, 'downColor', null, null);
+      } else if (subType === 'rsi') {
+        imBody.innerHTML =
+          styleRowHtml('RSI 曲線', 'showLine', 'lineColor', 'lineWidth', 'lineDash') +
+          styleRowHtml('水平參考線 (30/50/70)', 'showLevels', 'levelColor', null, null);
+      } else {
+        imBody.innerHTML =
+          styleRowHtml('上漲量柱', null, 'upColor', null, null) +
+          styleRowHtml('下跌量柱', null, 'downColor', null, null) +
+          styleRowHtml('均量線', 'showMa', 'maColor', 'maWidth', 'maDash');
+      }
+    }
+    imBody.querySelectorAll('[data-draft-num]').forEach(el => el.addEventListener('input', () => {
+      imDraft[el.dataset.draftNum] = Number(el.value);
+    }));
+    imBody.querySelectorAll('[data-draft-val]').forEach(el => el.addEventListener('input', () => {
+      imDraft[el.dataset.draftVal] = el.value;
+    }));
+    imBody.querySelectorAll('[data-draft-chk]').forEach(el => el.addEventListener('change', () => {
+      imDraft[el.dataset.draftChk] = el.checked;
+    }));
+  };
+
+  const openIndModal = () => {
+    const names = { kd: 'KD 指標設定', macd: 'MACD 指標設定', rsi: 'RSI 指標設定', vol: '成交量 指標設定' };
+    if (imTitle) imTitle.textContent = names[subType] || '指標設定';
+    imDraft = cloneSubCfg(subCfg[subType]);
+    imTab = 'inputs';
+    indModal?.querySelectorAll('.tv-im-tab').forEach(b => b.classList.toggle('active', b.dataset.imTab === imTab));
+    renderIndModalBody();
+    indModal?.classList.remove('hidden');
+  };
+
+  root.querySelector('#tv-sub-cfg-btn')?.addEventListener('click', (e) => { e.stopPropagation(); openIndModal(); });
+  root.querySelector('#tv-im-close')?.addEventListener('click', () => indModal?.classList.add('hidden'));
+  root.querySelector('#tv-im-cancel')?.addEventListener('click', () => indModal?.classList.add('hidden'));
+  indModal?.addEventListener('click', (e) => { if (e.target === indModal) indModal.classList.add('hidden'); });
+  indModal?.querySelectorAll('.tv-im-tab').forEach(btn => btn.addEventListener('click', () => {
+    imTab = btn.dataset.imTab;
+    indModal.querySelectorAll('.tv-im-tab').forEach(b => b.classList.toggle('active', b.dataset.imTab === imTab));
+    renderIndModalBody();
+  }));
+  root.querySelector('#tv-im-reset')?.addEventListener('click', () => {
+    imDraft = cloneSubCfg(DEFAULT_SUB_CFG[subType]);
+    renderIndModalBody();
+  });
+  root.querySelector('#tv-im-ok')?.addEventListener('click', () => {
+    if (imDraft) {
+      subCfg[subType] = { ...subCfg[subType], ...imDraft };
+      try { localStorage.setItem(STORAGE_SUB_CFG_KEY, JSON.stringify(subCfg)); } catch {}
+      refreshSubSelectLabels();
+      renderAll();
+    }
+    indModal?.classList.add('hidden');
+  });
 
   const setShowSubPane = (show) => {
     showSubPane = Boolean(show);

@@ -637,6 +637,290 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, runAdvisorEducationSim(body));
     }
 
+    if (pathname === '/api/lightning-screener' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const scope = body.scope || 'all';
+      const q = String(body.q || '').trim().toLowerCase();
+      const sortBy = body.sortBy || 'ret5d';
+      const sortDir = body.sortDir === 'asc' ? 1 : -1;
+      const conditions = Array.isArray(body.conditions) ? body.conditions.slice(0, 5) : [];
+
+      // Lazy per-dataDate cached feature computation for lightning-fast screening
+      if (!globalThis.__lightningCache || globalThis.__lightningCache.dataDate !== DB.meta.dataDate) {
+        const calcStreak = (dailyArr, key, sign) => {
+          let cnt = 0;
+          for (let i = dailyArr.length - 1; i >= 0; i--) {
+            const v = Number(dailyArr[i]?.[key] || 0);
+            if (sign > 0 ? v > 0 : v < 0) cnt++;
+            else break;
+          }
+          return cnt;
+        };
+        const map = new Map();
+        for (const s of DB.securities) {
+          if (s.close == null) continue;
+          const feat = {
+            ret5d: s.returns?.w1 ?? null,
+            ret10d: null,
+            ret15d: null,
+            ret1m: s.returns?.m1 ?? null,
+            ret3m: s.returns?.m3 ?? null,
+            bias20: (s.ma20 && s.ma20 > 0) ? round(((s.close - s.ma20) / s.ma20) * 100, 2) : null,
+            rsi14: s.rsi14 ?? null,
+            macdCross: null,
+            kdCross: null,
+            distHigh: {},
+            distLow: {},
+            volDiff: {},
+            dayTradeRatio: null,
+            foreignBuyStreak: 0, foreignSellStreak: 0,
+            trustBuyStreak: 0, trustSellStreak: 0,
+            dealerBuyStreak: 0, dealerSellStreak: 0,
+            hasHist: false
+          };
+
+          // Institutional consecutive streaks from 20-day daily array
+          const dailyInst = DB.inst20d.records?.[s.code]?.daily;
+          if (Array.isArray(dailyInst) && dailyInst.length > 0) {
+            feat.foreignBuyStreak = calcStreak(dailyInst, 'foreignLots', 1);
+            feat.foreignSellStreak = calcStreak(dailyInst, 'foreignLots', -1);
+            feat.trustBuyStreak = calcStreak(dailyInst, 'trustLots', 1);
+            feat.trustSellStreak = calcStreak(dailyInst, 'trustLots', -1);
+            feat.dealerBuyStreak = calcStreak(dailyInst, 'dealerLots', 1);
+            feat.dealerSellStreak = calcStreak(dailyInst, 'dealerLots', -1);
+          }
+
+          // Load cached history bars if present (no remote fetch during screening)
+          try {
+            const hp = path.join(HIST_DIR, `${s.code}.json`);
+            const rawH = await fs.readFile(hp, 'utf8');
+            const parsed = JSON.parse(rawH);
+            const bars = parsed?.bars || [];
+            if (bars.length >= 25) {
+              feat.hasHist = true;
+              const n = bars.length;
+              const last = bars[n - 1];
+              const pctFrom = (d) => {
+                if (n <= d || !bars[n - 1 - d]?.adjClose) return null;
+                return round(((last.adjClose / bars[n - 1 - d].adjClose) - 1) * 100, 2);
+              };
+              feat.ret5d = pctFrom(5);
+              feat.ret10d = pctFrom(10);
+              feat.ret15d = pctFrom(15);
+              feat.ret1m = pctFrom(20);
+              feat.ret3m = pctFrom(60);
+
+              for (const w of [5, 10, 15, 20]) {
+                if (n >= w) {
+                  let hi = -Infinity, lo = Infinity, vSum = 0;
+                  for (let i = n - w; i < n; i++) {
+                    if (bars[i].high > hi) hi = bars[i].high;
+                    if (bars[i].low < lo) lo = bars[i].low;
+                    vSum += Math.round((bars[i].volume || 0) / 1000);
+                  }
+                  if (hi > 0) feat.distHigh[w] = round(((last.close - hi) / hi) * 100, 2);
+                  if (lo > 0) feat.distLow[w] = round(((last.close - lo) / lo) * 100, 2);
+                  const lastLots = Math.round((last.volume || 0) / 1000);
+                  feat.volDiff[w] = Math.round(lastLots - vSum / w);
+                }
+              }
+
+              // MACD (12, 26, 9) cross detection on latest bar
+              let emaF = null, emaS = null, dea = null;
+              let prevDif = null, prevDea = null, curDif = null, curDea = null;
+              const kF = 2 / 13, kS = 2 / 27, kSig = 2 / 10;
+              for (let i = Math.max(0, n - 120); i < n; i++) {
+                const c = bars[i].close;
+                emaF = emaF == null ? c : c * kF + emaF * (1 - kF);
+                emaS = emaS == null ? c : c * kS + emaS * (1 - kS);
+                const dv = emaF - emaS;
+                dea = dea == null ? dv : dv * kSig + dea * (1 - kSig);
+                if (i === n - 2) { prevDif = dv; prevDea = dea; }
+                if (i === n - 1) { curDif = dv; curDea = dea; }
+              }
+              if (prevDif != null && curDif != null) {
+                if (prevDif <= prevDea && curDif > curDea) feat.macdCross = 'golden';
+                else if (prevDif >= prevDea && curDif < curDea) feat.macdCross = 'death';
+                else feat.macdCross = curDif >= curDea ? 'above' : 'below';
+              }
+
+              // KD (9, 3, 3) cross detection on latest bar
+              let kVal = 50, dVal = 50, prevK = 50, prevD = 50;
+              const startKd = Math.max(8, n - 90);
+              for (let i = startKd; i < n; i++) {
+                let hi = -Infinity, lo = Infinity;
+                for (let j = i - 8; j <= i; j++) {
+                  if (bars[j].high > hi) hi = bars[j].high;
+                  if (bars[j].low < lo) lo = bars[j].low;
+                }
+                const rsv = hi > lo ? ((bars[i].close - lo) / (hi - lo)) * 100 : 50;
+                prevK = kVal; prevD = dVal;
+                kVal = (kVal * 2 + rsv) / 3;
+                dVal = (dVal * 2 + kVal) / 3;
+              }
+              if (prevK <= prevD && kVal > dVal) feat.kdCross = 'golden';
+              else if (prevK >= prevD && kVal < dVal) feat.kdCross = 'death';
+              else feat.kdCross = kVal >= dVal ? 'above' : 'below';
+            }
+          } catch {}
+
+          // Fallback volume diff vs 20d avg if no history file
+          if (feat.volDiff[20] == null && s.avgVol20dLots != null && s.volumeLots != null) {
+            feat.volDiff[20] = Math.round(s.volumeLots - s.avgVol20dLots);
+          }
+
+          map.set(s.code, feat);
+        }
+        globalThis.__lightningCache = { dataDate: DB.meta.dataDate, map };
+      }
+
+      const fMap = globalThis.__lightningCache.map;
+      let missingDataUsed = false;
+
+      const evalCond = (s, f, cond) => {
+        if (!cond || !cond.cat || cond.cat === 'none' || !cond.type) return true;
+        const p = String(cond.param || '');
+        switch (cond.type) {
+          // === 1. 技術指標 ===
+          case 'ma_bull': {
+            const periods = (p || '5_20_60').split('_').map(Number).filter(Boolean);
+            const vals = periods.map(x => s[`ma${x}`]);
+            if (vals.some(v => v == null || v <= 0)) return false;
+            if (!(s.close > vals[0])) return false;
+            for (let i = 0; i < vals.length - 1; i++) if (!(vals[i] > vals[i + 1])) return false;
+            return true;
+          }
+          case 'macd_cross':
+            return f.macdCross === p;
+          case 'kd_cross':
+            return f.kdCross === p;
+          case 'rsi_zone':
+            if (f.rsi14 == null) return false;
+            if (p === 'overbought70') return f.rsi14 >= 70;
+            if (p === 'overbought80') return f.rsi14 >= 80;
+            if (p === 'oversold30') return f.rsi14 <= 30;
+            if (p === 'oversold20') return f.rsi14 <= 20;
+            return false;
+          case 'bias20':
+            if (f.bias20 == null) return false;
+            if (p === 'gt5') return f.bias20 > 5;
+            if (p === 'gt10') return f.bias20 > 10;
+            if (p === 'lt-5') return f.bias20 < -5;
+            if (p === 'lt-10') return f.bias20 < -10;
+            return false;
+          // === 2. 價量指標 ===
+          case 'close_gt_ma': {
+            const ma = s[`ma${Number(p) || 5}`];
+            return ma != null && s.close > ma;
+          }
+          case 'close_lt_ma': {
+            const ma = s[`ma${Number(p) || 5}`];
+            return ma != null && s.close < ma;
+          }
+          case 'ret_pos': {
+            const k = p === '5' ? 'ret5d' : p === '10' ? 'ret10d' : p === '15' ? 'ret15d' : 'ret1m';
+            return f[k] != null && f[k] > 0;
+          }
+          case 'ret_neg': {
+            const k = p === '5' ? 'ret5d' : p === '10' ? 'ret10d' : p === '15' ? 'ret15d' : 'ret1m';
+            return f[k] != null && f[k] < 0;
+          }
+          case 'near_high': {
+            const dh = f.distHigh[Number(p) || 20];
+            return dh != null && dh >= -3;
+          }
+          case 'near_low': {
+            const dl = f.distLow[Number(p) || 20];
+            return dl != null && dl <= 3;
+          }
+          case 'vol_inc': {
+            const vd = f.volDiff[Number(p) || 20];
+            return vd != null && vd > 0;
+          }
+          case 'vol_dec': {
+            const vd = f.volDiff[Number(p) || 20];
+            return vd != null && vd < 0;
+          }
+          case 'day_trade_gt':
+          case 'inner_outer':
+            missingDataUsed = true;
+            return false;
+          // === 3. 籌碼指標 ===
+          case 'foreign_buy': return f.foreignBuyStreak >= (Number(p) || 5);
+          case 'foreign_sell': return f.foreignSellStreak >= (Number(p) || 5);
+          case 'trust_buy': return f.trustBuyStreak >= (Number(p) || 5);
+          case 'trust_sell': return f.trustSellStreak >= (Number(p) || 5);
+          case 'dealer_buy': return f.dealerBuyStreak >= (Number(p) || 5);
+          case 'dealer_sell': return f.dealerSellStreak >= (Number(p) || 5);
+          case 'margin_inc':
+          case 'margin_dec':
+          case 'short_inc':
+          case 'short_dec':
+            missingDataUsed = true;
+            return false;
+          default:
+            return true;
+        }
+      };
+
+      const matched = [];
+      for (const s of DB.securities) {
+        if (s.close == null) continue;
+        if (scope === 'listed' && s.market !== '上市') continue;
+        if (scope === 'otc' && s.market !== '上櫃') continue;
+        if (scope === 'etf' && !s.isEtf) continue;
+        if (scope === 'stock' && s.isEtf) continue;
+        if (q && !s.code.toLowerCase().includes(q) && !s.name.toLowerCase().includes(q)) continue;
+        const f = fMap.get(s.code);
+        if (!f) continue;
+
+        let ok = true;
+        for (const c of conditions) {
+          if (!evalCond(s, f, c)) { ok = false; break; }
+        }
+        if (!ok) continue;
+
+        const strengthPct = (s.ma5 && s.ma60 && s.ma60 > 0) ? round(((s.ma5 - s.ma60) / s.ma60) * 100, 2) : null;
+        matched.push({
+          code: s.code,
+          name: s.name,
+          market: s.market,
+          isEtf: s.isEtf,
+          close: s.close,
+          changePct: s.changePct,
+          ret5d: f.ret5d,
+          ret15d: f.ret15d,
+          ret1m: f.ret1m,
+          ret3m: f.ret3m,
+          dayTradeRatio: f.dayTradeRatio,
+          volumeLots: s.volumeLots,
+          strengthPct,
+          rsi14: f.rsi14,
+          foreignStreak: f.foreignBuyStreak > 0 ? f.foreignBuyStreak : -f.foreignSellStreak,
+          trustStreak: f.trustBuyStreak > 0 ? f.trustBuyStreak : -f.trustSellStreak,
+          dealerStreak: f.dealerBuyStreak > 0 ? f.dealerBuyStreak : -f.dealerSellStreak
+        });
+      }
+
+      const getSortVal = (row) => {
+        if (sortBy === 'code') return row.code;
+        if (sortBy === 'volume') return row.volumeLots ?? -1e18;
+        return row[sortBy] ?? -1e18;
+      };
+      matched.sort((a, b) => {
+        if (sortBy === 'code') return a.code.localeCompare(b.code) * sortDir;
+        return (getSortVal(b) - getSortVal(a)) * (sortDir === -1 ? 1 : -1);
+      });
+
+      return sendJson(res, 200, {
+        dataDate: DB.meta.dataDate,
+        totalMatched: matched.length,
+        missingDataUsed,
+        items: matched.slice(0, 300),
+        note: '誠實揭露：盤後免費公開資料源目前不含個股現股當沖比、內外盤逐筆均量與個股融資融券 20 日序列，相關欄位與條件會誠實標示「無資料」，不編造數字；技術交叉與 10/15 日區間採已快取歷史日線計算。結果僅供研究參考，非投資買賣建議。'
+      });
+    }
+
     if (pathname === '/api/ma-screener' && req.method === 'GET') {
       const combo = urlObj.searchParams.get('combo') || '5_20_60';
       const scope = urlObj.searchParams.get('scope') || 'all'; // all | listed | otc | etf | stock

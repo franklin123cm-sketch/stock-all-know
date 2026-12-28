@@ -339,14 +339,21 @@ export async function renderInstRankingView(container, navigateFn) {
 
   const qs = new URLSearchParams({
     days: instRankState.days,
-    party: instRankState.party,
-    side: instRankState.side,
+    investor: instRankState.party,
     includeEtf: String(instRankState.includeEtf)
   });
 
   container.innerHTML = `<div class="card">正在載入三大法人買賣超排行（T86 盤後資料）…</div>`;
-  const data = await apiGet(`/api/institutional-ranking?${qs.toString()}`);
+  let data;
+  try {
+    data = await apiGet(`/api/institutional-ranking?${qs.toString()}`);
+  } catch (err) {
+    container.innerHTML = `<div class="card" style="color:#fda4af;">三大法人排行載入失敗：${esc(err?.message || '請稍後再試')}</div>`;
+    return;
+  }
 
+  const items = instRankState.side === 'buy' ? (data.topBuy || []) : (data.topSell || []);
+  const startDate = (data.datesIncluded && data.datesIncluded.length > 0) ? data.datesIncluded[0] : data.dataDate;
   const partyLbl = { foreign: '外資', trust: '投信', dealer: '自營商', total: '三大法人合計' }[instRankState.party];
   const sideLbl = instRankState.side === 'buy' ? '買超' : '賣超';
 
@@ -356,7 +363,7 @@ export async function renderInstRankingView(container, navigateFn) {
         <div>
           <h2 class="card-title" style="font-size:19px;">🏛️ 三大法人${sideLbl}前 30 名排行（${partyLbl}）</h2>
           <div class="card-sub">
-            盤後資料日期：<strong>${esc(data.dataDate)}</strong> ｜ 統計區間：<strong>${esc(data.startDate)} ～ ${esc(data.dataDate)}（近 ${data.days} 日）</strong> ｜ 來源：證交所 T86 等盤後資料
+            盤後資料日期：<strong>${esc(data.dataDate)}</strong> ｜ 統計區間：<strong>${esc(startDate)} ～ ${esc(data.dataDate)}（近 ${data.days} 日）</strong> ｜ 來源：${esc(data.source || '證交所 T86 等盤後資料')}
           </div>
         </div>
         <span class="badge" style="background:rgba(245,158,11,0.16);color:#fde68a;">排行僅供參考・非投資建議，不預測漲跌</span>
@@ -380,7 +387,7 @@ export async function renderInstRankingView(container, navigateFn) {
           `).join('')}
         </div>
 
-        <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;color:#e2e8f0;">
           <input type="checkbox" id="ir-inc-etf" ${instRankState.includeEtf ? 'checked' : ''} />
           <span>含 ETF（預設只看個股）</span>
         </label>
@@ -403,13 +410,13 @@ export async function renderInstRankingView(container, navigateFn) {
             </tr>
           </thead>
           <tbody>
-            ${(data.items || []).length > 0 ? data.items.map(it => `
+            ${items.length > 0 ? items.map(it => `
               <tr>
                 <td><span class="badge" style="background:${it.rank <= 3 ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.06)'};color:${it.rank <= 3 ? '#fde68a' : '#cbd5e1'};">${it.rank}</span></td>
                 <td><strong style="color:#7dd3fc;font-family:Consolas,monospace;">${esc(it.code)}</strong> <strong>${esc(it.name)}</strong></td>
                 <td>${marketBadgeHtml(it)}</td>
                 <td class="num-col ${colorCls(it.netLots)}"><strong>${it.netLots > 0 ? '+' : ''}${fmtInt(it.netLots)}</strong></td>
-                <td class="num-col ${colorCls(it.estAmountYi)}">${it.estAmountYi != null ? `${it.estAmountYi > 0 ? '+' : ''}${fmtNum(it.estAmountYi, 2)} 億` : '無資料'}</td>
+                <td class="num-col ${colorCls(it.estAmountBillion)}">${it.estAmountBillion != null ? `${it.estAmountBillion > 0 ? '+' : ''}${fmtNum(it.estAmountBillion, 2)} 億` : '無資料'}</td>
                 <td class="num-col">${fmtNum(it.close, 2, '—')}</td>
                 <td class="num-col ${colorCls(it.changePct)}">${fmtPct(it.changePct)}</td>
                 <td>
@@ -420,7 +427,7 @@ export async function renderInstRankingView(container, navigateFn) {
           </tbody>
         </table>
       </div>
-      <div style="font-size:12px;color:#64748b;margin-top:10px;">${esc(data.note)}</div>
+      <div style="font-size:12px;color:#64748b;margin-top:10px;">${esc(data.disclaimer || '')}</div>
     </div>
   `;
 

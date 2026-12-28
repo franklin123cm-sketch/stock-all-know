@@ -2125,6 +2125,38 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   padding: 11px 10px !important;
 }
 
+/* Segmented button groups (used by 三大法人排行) */
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  background: #0B0F17;
+  border: 1px solid #1F2937;
+  border-radius: 8px;
+  padding: 3px;
+  gap: 3px;
+}
+.seg-btn {
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.seg-btn:hover {
+  background: #1e293b;
+  color: #f8fafc;
+}
+.seg-btn.active {
+  background: #2563EB;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
 .tv-symbol-wrap {
   position: relative;
   display: inline-flex;

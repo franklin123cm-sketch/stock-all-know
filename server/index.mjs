@@ -638,7 +638,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/lightning-screener' && req.method === 'POST') {
-      const body = await readJsonBody(req);
+      const body = await readBody(req);
       const scope = body.scope || 'all';
       const q = String(body.q || '').trim().toLowerCase();
       const sortBy = body.sortBy || 'ret5d';

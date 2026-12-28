@@ -148,7 +148,13 @@ export async function renderMaScreenerView(container, navigateFn) {
   if (topbar) topbar.classList.remove('hidden');
 
   container.innerHTML = `<div class="card">正在執行閃電選股條件掃描…</div>`;
-  const data = await apiPost('/api/lightning-screener', lightningState);
+  let data;
+  try {
+    data = await apiPost('/api/lightning-screener', lightningState);
+  } catch (err) {
+    container.innerHTML = `<div class="card" style="color:#fda4af;">閃電選股載入失敗：${esc(err?.message || '請稍後再試')}</div>`;
+    return;
+  }
 
   container.innerHTML = `
     <div class="card">

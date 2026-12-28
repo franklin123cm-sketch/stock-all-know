@@ -15,7 +15,7 @@ import {
   showToast
 } from './state.js';
 import { mountAutocomplete } from './autocomplete.js';
-import { mountTradingViewWorkbench } from './kline_tv.js?v=20261228e';
+import { mountTradingViewWorkbench } from './kline_tv.js?v=20261228g';
 import {
   renderMultiLineSvg,
   renderRadarSvg,

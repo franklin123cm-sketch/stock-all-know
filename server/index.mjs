@@ -656,6 +656,26 @@ const server = http.createServer(async (req, res) => {
           }
           return cnt;
         };
+        let histFileSet = new Set();
+        try {
+          histFileSet = new Set(await fs.readdir(HIST_DIR));
+        } catch {}
+        const histMap = new Map();
+        const toLoad = DB.securities.filter(s => histFileSet.has(`${s.code}.json`));
+        const BATCH = 40;
+        for (let bi = 0; bi < toLoad.length; bi += BATCH) {
+          const chunk = toLoad.slice(bi, bi + BATCH);
+          await Promise.all(chunk.map(async (s) => {
+            try {
+              const rawH = await fs.readFile(path.join(HIST_DIR, `${s.code}.json`), 'utf8');
+              const parsed = JSON.parse(rawH);
+              if (Array.isArray(parsed?.bars) && parsed.bars.length >= 25) {
+                histMap.set(s.code, parsed.bars);
+              }
+            } catch {}
+          }));
+        }
+
         const map = new Map();
         for (const s of DB.securities) {
           if (s.close == null) continue;
@@ -690,79 +710,74 @@ const server = http.createServer(async (req, res) => {
             feat.dealerSellStreak = calcStreak(dailyInst, 'dealerLots', -1);
           }
 
-          // Load cached history bars if present (no remote fetch during screening)
-          try {
-            const hp = path.join(HIST_DIR, `${s.code}.json`);
-            const rawH = await fs.readFile(hp, 'utf8');
-            const parsed = JSON.parse(rawH);
-            const bars = parsed?.bars || [];
-            if (bars.length >= 25) {
-              feat.hasHist = true;
-              const n = bars.length;
-              const last = bars[n - 1];
-              const pctFrom = (d) => {
-                if (n <= d || !bars[n - 1 - d]?.adjClose) return null;
-                return round(((last.adjClose / bars[n - 1 - d].adjClose) - 1) * 100, 2);
-              };
-              feat.ret5d = pctFrom(5);
-              feat.ret10d = pctFrom(10);
-              feat.ret15d = pctFrom(15);
-              feat.ret1m = pctFrom(20);
-              feat.ret3m = pctFrom(60);
+          // Use preloaded cached history bars (already read in parallel above)
+          const bars = histMap.get(s.code);
+          if (bars) {
+            feat.hasHist = true;
+            const n = bars.length;
+            const last = bars[n - 1];
+            const pctFrom = (d) => {
+              if (n <= d || !bars[n - 1 - d]?.adjClose) return null;
+              return round(((last.adjClose / bars[n - 1 - d].adjClose) - 1) * 100, 2);
+            };
+            feat.ret5d = pctFrom(5);
+            feat.ret10d = pctFrom(10);
+            feat.ret15d = pctFrom(15);
+            feat.ret1m = pctFrom(20);
+            feat.ret3m = pctFrom(60);
 
-              for (const w of [5, 10, 15, 20]) {
-                if (n >= w) {
-                  let hi = -Infinity, lo = Infinity, vSum = 0;
-                  for (let i = n - w; i < n; i++) {
-                    if (bars[i].high > hi) hi = bars[i].high;
-                    if (bars[i].low < lo) lo = bars[i].low;
-                    vSum += Math.round((bars[i].volume || 0) / 1000);
-                  }
-                  if (hi > 0) feat.distHigh[w] = round(((last.close - hi) / hi) * 100, 2);
-                  if (lo > 0) feat.distLow[w] = round(((last.close - lo) / lo) * 100, 2);
-                  const lastLots = Math.round((last.volume || 0) / 1000);
-                  feat.volDiff[w] = Math.round(lastLots - vSum / w);
+            for (const w of [5, 10, 15, 20]) {
+              if (n >= w) {
+                let hi = -Infinity, lo = Infinity, vSum = 0;
+                for (let i = n - w; i < n; i++) {
+                  if (bars[i].high > hi) hi = bars[i].high;
+                  if (bars[i].low < lo) lo = bars[i].low;
+                  vSum += Math.round((bars[i].volume || 0) / 1000);
                 }
+                if (hi > 0) feat.distHigh[w] = round(((last.close - hi) / hi) * 100, 2);
+                if (lo > 0) feat.distLow[w] = round(((last.close - lo) / lo) * 100, 2);
+                const lastLots = Math.round((last.volume || 0) / 1000);
+                feat.volDiff[w] = Math.round(lastLots - vSum / w);
               }
-
-              // MACD (12, 26, 9) cross detection on latest bar
-              let emaF = null, emaS = null, dea = null;
-              let prevDif = null, prevDea = null, curDif = null, curDea = null;
-              const kF = 2 / 13, kS = 2 / 27, kSig = 2 / 10;
-              for (let i = Math.max(0, n - 120); i < n; i++) {
-                const c = bars[i].close;
-                emaF = emaF == null ? c : c * kF + emaF * (1 - kF);
-                emaS = emaS == null ? c : c * kS + emaS * (1 - kS);
-                const dv = emaF - emaS;
-                dea = dea == null ? dv : dv * kSig + dea * (1 - kSig);
-                if (i === n - 2) { prevDif = dv; prevDea = dea; }
-                if (i === n - 1) { curDif = dv; curDea = dea; }
-              }
-              if (prevDif != null && curDif != null) {
-                if (prevDif <= prevDea && curDif > curDea) feat.macdCross = 'golden';
-                else if (prevDif >= prevDea && curDif < curDea) feat.macdCross = 'death';
-                else feat.macdCross = curDif >= curDea ? 'above' : 'below';
-              }
-
-              // KD (9, 3, 3) cross detection on latest bar
-              let kVal = 50, dVal = 50, prevK = 50, prevD = 50;
-              const startKd = Math.max(8, n - 90);
-              for (let i = startKd; i < n; i++) {
-                let hi = -Infinity, lo = Infinity;
-                for (let j = i - 8; j <= i; j++) {
-                  if (bars[j].high > hi) hi = bars[j].high;
-                  if (bars[j].low < lo) lo = bars[j].low;
-                }
-                const rsv = hi > lo ? ((bars[i].close - lo) / (hi - lo)) * 100 : 50;
-                prevK = kVal; prevD = dVal;
-                kVal = (kVal * 2 + rsv) / 3;
-                dVal = (dVal * 2 + kVal) / 3;
-              }
-              if (prevK <= prevD && kVal > dVal) feat.kdCross = 'golden';
-              else if (prevK >= prevD && kVal < dVal) feat.kdCross = 'death';
-              else feat.kdCross = kVal >= dVal ? 'above' : 'below';
             }
-          } catch {}
+
+            // MACD (12, 26, 9) cross detection on latest bar
+            let emaF = null, emaS = null, dea = null;
+            let prevDif = null, prevDea = null, curDif = null, curDea = null;
+            const kF = 2 / 13, kS = 2 / 27, kSig = 2 / 10;
+            for (let i = Math.max(0, n - 120); i < n; i++) {
+              const c = bars[i].close;
+              emaF = emaF == null ? c : c * kF + emaF * (1 - kF);
+              emaS = emaS == null ? c : c * kS + emaS * (1 - kS);
+              const dv = emaF - emaS;
+              dea = dea == null ? dv : dv * kSig + dea * (1 - kSig);
+              if (i === n - 2) { prevDif = dv; prevDea = dea; }
+              if (i === n - 1) { curDif = dv; curDea = dea; }
+            }
+            if (prevDif != null && curDif != null) {
+              if (prevDif <= prevDea && curDif > curDea) feat.macdCross = 'golden';
+              else if (prevDif >= prevDea && curDif < curDea) feat.macdCross = 'death';
+              else feat.macdCross = curDif >= curDea ? 'above' : 'below';
+            }
+
+            // KD (9, 3, 3) cross detection on latest bar
+            let kVal = 50, dVal = 50, prevK = 50, prevD = 50;
+            const startKd = Math.max(8, n - 90);
+            for (let i = startKd; i < n; i++) {
+              let hi = -Infinity, lo = Infinity;
+              for (let j = i - 8; j <= i; j++) {
+                if (bars[j].high > hi) hi = bars[j].high;
+                if (bars[j].low < lo) lo = bars[j].low;
+              }
+              const rsv = hi > lo ? ((bars[i].close - lo) / (hi - lo)) * 100 : 50;
+              prevK = kVal; prevD = dVal;
+              kVal = (kVal * 2 + rsv) / 3;
+              dVal = (dVal * 2 + kVal) / 3;
+            }
+            if (prevK <= prevD && kVal > dVal) feat.kdCross = 'golden';
+            else if (prevK >= prevD && kVal < dVal) feat.kdCross = 'death';
+            else feat.kdCross = kVal >= dVal ? 'above' : 'below';
+          }
 
           // Fallback volume diff vs 20d avg if no history file
           if (feat.volDiff[20] == null && s.avgVol20dLots != null && s.volumeLots != null) {

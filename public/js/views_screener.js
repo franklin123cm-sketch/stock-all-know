@@ -198,7 +198,6 @@ export async function renderMaScreenerView(container, navigateFn, skipFetch = fa
             <option value="changePct" ${lightningState.sortBy === 'changePct' ? 'selected' : ''}>當日漲跌</option>
             <option value="volume" ${lightningState.sortBy === 'volume' ? 'selected' : ''}>成交量(張)</option>
             <option value="dayTradeRatio" ${lightningState.sortBy === 'dayTradeRatio' ? 'selected' : ''}>現股當沖比</option>
-            <option value="strength" ${lightningState.sortBy === 'strength' ? 'selected' : ''}>均線發散強度</option>
             <option value="code" ${lightningState.sortBy === 'code' ? 'selected' : ''}>代號順序</option>
           </select>
         </div>
@@ -245,7 +244,7 @@ export async function renderMaScreenerView(container, navigateFn, skipFetch = fa
           <tbody>
             ${(data.items || []).length > 0 ? data.items.map(it => `
               <tr>
-                <td><strong style="color:#7dd3fc;font-family:Consolas,monospace;">${esc(it.code)}</strong> <strong>${esc(it.name)}</strong></td>
+                <td><strong style="color:#7dd3fc;font-family:Consolas,monospace;">${esc(it.code)}</strong>&nbsp;&nbsp;<strong>${esc(it.name)}</strong></td>
                 <td>${marketBadgeHtml(it)}</td>
                 <td class="num-col"><strong>${fmtNum(it.close, 2)}</strong></td>
                 <td class="num-col ${colorCls(it.changePct)}">${fmtPct(it.changePct)}</td>
@@ -416,7 +415,7 @@ export async function renderInstRankingView(container, navigateFn) {
             ${items.length > 0 ? items.map(it => `
               <tr>
                 <td><span class="badge" style="background:${it.rank <= 3 ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.06)'};color:${it.rank <= 3 ? '#fde68a' : '#cbd5e1'};">${it.rank}</span></td>
-                <td><strong style="color:#7dd3fc;font-family:Consolas,monospace;">${esc(it.code)}</strong> <strong>${esc(it.name)}</strong></td>
+                <td><strong style="color:#7dd3fc;font-family:Consolas,monospace;">${esc(it.code)}</strong>&nbsp;&nbsp;<strong>${esc(it.name)}</strong></td>
                 <td>${marketBadgeHtml(it)}</td>
                 <td class="num-col ${colorCls(it.netLots)}"><strong>${it.netLots > 0 ? '+' : ''}${fmtInt(it.netLots)}</strong></td>
                 <td class="num-col ${colorCls(it.estAmountBillion)}">${it.estAmountBillion != null ? `${it.estAmountBillion > 0 ? '+' : ''}${fmtNum(it.estAmountBillion, 2)} 億` : '無資料'}</td>

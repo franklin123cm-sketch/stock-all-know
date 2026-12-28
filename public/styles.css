@@ -2131,13 +2131,19 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   color: #64748b;
   padding: 10px 0 4px;
 }
+.ls-cond-slot .select-ctrl,
+#ls-sort-sel,
+#ls-dir-sel,
+#ls-q-inp {
+  font-size: 14px;
+}
 .ls-result-table th {
-  font-size: 13.5px !important;
-  padding: 11px 10px !important;
+  font-size: 14.5px !important;
+  padding: 12px 10px !important;
 }
 .ls-result-table td {
-  font-size: 15px !important;
-  padding: 11px 10px !important;
+  font-size: 16px !important;
+  padding: 12px 10px !important;
 }
 
 /* Segmented button groups (used by 三大法人排行) */

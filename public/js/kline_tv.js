@@ -5,6 +5,167 @@ const STORAGE_DRAW_PREFIX = 'sak_tv_drawings_v1_';
 const STORAGE_SPLIT_KEY = 'sak_tv_main_ratio_v1';
 const STORAGE_SHOW_SUB_KEY = 'sak_tv_show_sub_v1';
 const STORAGE_SUB_CFG_KEY = 'sak_tv_sub_cfg_v1';
+const STORAGE_MAIN_CFG_KEY = 'sak_tv_main_cfg_v1';
+
+const DEFAULT_MAIN_CFG = {
+  mas: [
+    { enabled: true, type: 'SMA', period: 5, color: '#38bdf8' },
+    { enabled: true, type: 'SMA', period: 20, color: '#fbbf24' },
+    { enabled: true, type: 'SMA', period: 60, color: '#c084fc' },
+    { enabled: false, type: 'SMA', period: 120, color: '#34d399' },
+    { enabled: false, type: 'SMA', period: 240, color: '#fb7185' }
+  ],
+  bb: { enabled: false, period: 20, mult: 2, upperColor: '#a78bfa', midColor: '#c4b5fd', lowerColor: '#a78bfa' },
+  atr: { enabled: false, period: 14, mult: 2, upperColor: '#38bdf8', midColor: '#7dd3fc', lowerColor: '#38bdf8' },
+  sar: { enabled: false, start: 0.02, step: 0.02, max: 0.2, color: '#facc15' }
+};
+
+function loadMainCfg() {
+  const base = cloneSubCfg(DEFAULT_MAIN_CFG);
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_MAIN_CFG_KEY));
+    if (saved && typeof saved === 'object') {
+      if (Array.isArray(saved.mas) && saved.mas.length === 5) {
+        base.mas = saved.mas.map((m, i) => ({ ...base.mas[i], ...m }));
+      }
+      if (saved.bb) base.bb = { ...base.bb, ...saved.bb };
+      if (saved.atr) base.atr = { ...base.atr, ...saved.atr };
+      if (saved.sar) base.sar = { ...base.sar, ...saved.sar };
+    }
+  } catch {}
+  return base;
+}
+
+function calcMaArray(series, type, period) {
+  const n = series.length;
+  const p = Math.max(2, Math.min(500, Math.round(Number(period) || 20)));
+  const out = new Array(n).fill(null);
+  if (type === 'EMA') {
+    const k = 2 / (p + 1);
+    let ema = null;
+    for (let i = 0; i < n; i++) {
+      const c = series[i].close;
+      ema = ema == null ? c : c * k + ema * (1 - k);
+      if (i >= p - 1) out[i] = ema;
+    }
+    return out;
+  }
+  if (type === 'WMA') {
+    const denom = (p * (p + 1)) / 2;
+    for (let i = p - 1; i < n; i++) {
+      let sum = 0;
+      for (let j = 0; j < p; j++) sum += series[i - p + 1 + j].close * (j + 1);
+      out[i] = sum / denom;
+    }
+    return out;
+  }
+  // SMA
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += series[i].close;
+    if (i >= p) sum -= series[i - p].close;
+    if (i >= p - 1) out[i] = sum / p;
+  }
+  return out;
+}
+
+function computeMainIndicators(series, cfg) {
+  const n = series.length;
+  const maLines = cfg.mas.map(m => (m.enabled ? calcMaArray(series, m.type, m.period) : null));
+
+  let bb = null;
+  if (cfg.bb.enabled) {
+    const p = Math.max(2, Math.min(200, Math.round(Number(cfg.bb.period) || 20)));
+    const mult = Math.max(0.1, Math.min(10, Number(cfg.bb.mult) || 2));
+    const mid = calcMaArray(series, 'SMA', p);
+    const upper = new Array(n).fill(null);
+    const lower = new Array(n).fill(null);
+    for (let i = p - 1; i < n; i++) {
+      const m = mid[i];
+      if (m == null) continue;
+      let sq = 0;
+      for (let j = i - p + 1; j <= i; j++) sq += (series[j].close - m) ** 2;
+      const sd = Math.sqrt(sq / p);
+      upper[i] = m + mult * sd;
+      lower[i] = m - mult * sd;
+    }
+    bb = { upper, mid, lower };
+  }
+
+  let atr = null;
+  if (cfg.atr.enabled) {
+    const p = Math.max(2, Math.min(200, Math.round(Number(cfg.atr.period) || 14)));
+    const mult = Math.max(0.1, Math.min(10, Number(cfg.atr.mult) || 2));
+    const mid = calcMaArray(series, 'EMA', p);
+    const tr = new Array(n).fill(0);
+    for (let i = 0; i < n; i++) {
+      const b = series[i];
+      if (i === 0) tr[i] = b.high - b.low;
+      else {
+        const pc = series[i - 1].close;
+        tr[i] = Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc));
+      }
+    }
+    const atrArr = new Array(n).fill(null);
+    let prevAtr = 0;
+    for (let i = 0; i < n; i++) {
+      if (i < p) {
+        prevAtr += tr[i];
+        if (i === p - 1) { prevAtr /= p; atrArr[i] = prevAtr; }
+      } else {
+        prevAtr = (prevAtr * (p - 1) + tr[i]) / p;
+        atrArr[i] = prevAtr;
+      }
+    }
+    const upper = new Array(n).fill(null);
+    const lower = new Array(n).fill(null);
+    for (let i = 0; i < n; i++) {
+      if (mid[i] != null && atrArr[i] != null) {
+        upper[i] = mid[i] + mult * atrArr[i];
+        lower[i] = mid[i] - mult * atrArr[i];
+      }
+    }
+    atr = { upper, mid, lower };
+  }
+
+  let sar = null;
+  if (cfg.sar.enabled && n >= 2) {
+    const startAf = Math.max(0.001, Math.min(0.5, Number(cfg.sar.start) || 0.02));
+    const stepAf = Math.max(0.001, Math.min(0.5, Number(cfg.sar.step) || 0.02));
+    const maxAf = Math.max(startAf, Math.min(1, Number(cfg.sar.max) || 0.2));
+    sar = new Array(n).fill(null);
+    let bull = series[1].close >= series[0].close;
+    let af = startAf;
+    let ep = bull ? series[0].high : series[0].low;
+    let cur = bull ? series[0].low : series[0].high;
+    sar[0] = cur;
+    for (let i = 1; i < n; i++) {
+      const b = series[i], prev = series[i - 1];
+      let next = cur + af * (ep - cur);
+      if (bull) {
+        if (i >= 2) next = Math.min(next, prev.low, series[i - 2].low);
+        else next = Math.min(next, prev.low);
+        if (b.low < next) {
+          bull = false; next = ep; ep = b.low; af = startAf;
+        } else if (b.high > ep) {
+          ep = b.high; af = Math.min(maxAf, af + stepAf);
+        }
+      } else {
+        if (i >= 2) next = Math.max(next, prev.high, series[i - 2].high);
+        else next = Math.max(next, prev.high);
+        if (b.high > next) {
+          bull = true; next = ep; ep = b.high; af = startAf;
+        } else if (b.low < ep) {
+          ep = b.low; af = Math.min(maxAf, af + stepAf);
+        }
+      }
+      cur = next;
+      sar[i] = cur;
+    }
+  }
+
+  return { maLines, bb, atr, sar };
+}
 
 const DEFAULT_SUB_CFG = {
   kd: {
@@ -329,7 +490,8 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
   let series = (stockPayload.technical?.series || []).slice();
   TF_SERIES_CACHE.set(`${code}_1d`, { series, notice: null });
 
-  let indFlags = { ma5: true, ma20: true, ma60: true, bb: false };
+  let mainCfg = loadMainCfg();
+  let mainCalcCache = { key: '', data: null };
   let subType = 'kd';
   let subCfg = loadSubCfg();
   let subCalcCache = { key: '', data: null };
@@ -513,11 +675,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         <div class="tv-chart-col" id="tv-chart-col">
           <div class="tv-pane tv-main-pane" id="tv-main-pane">
             <div class="tv-pane-legend tv-pane-header" id="tv-main-legend">
-              <span class="tv-legend-title">主圖：</span>
-              <button type="button" class="tv-ind-chip ${indFlags.ma5 ? 'on' : ''}" data-ind="ma5" style="--chip-c:#38bdf8;">MA5</button>
-              <button type="button" class="tv-ind-chip ${indFlags.ma20 ? 'on' : ''}" data-ind="ma20" style="--chip-c:#fbbf24;">MA20</button>
-              <button type="button" class="tv-ind-chip ${indFlags.ma60 ? 'on' : ''}" data-ind="ma60" style="--chip-c:#c084fc;">MA60</button>
-              <button type="button" class="tv-ind-chip ${indFlags.bb ? 'on' : ''}" data-ind="bb" style="--chip-c:#a78bfa;">布林</button>
+              <button type="button" class="tv-main-cfg-btn" id="tv-main-cfg-btn" title="設定主圖指標（均線 / 布林通道 / ATR通道 / SAR）">⚙ 主圖指標</button>
               <span id="tv-main-ind-vals" class="tv-ind-vals"></span>
             </div>
 
@@ -620,6 +778,30 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
           </div>
         </div>
       </div>
+      <!-- Unified Main-Indicator Settings Modal (均線 / 布林通道 / ATR通道 / SAR) -->
+      <div id="tv-main-ind-modal" class="tv-ind-modal-overlay hidden">
+        <div class="tv-ind-modal tv-main-ind-modal" role="dialog" aria-modal="true">
+          <div class="tv-ind-modal-head">
+            <strong>主圖指標設定</strong>
+            <button type="button" id="tv-mim-close" class="tv-im-close-btn" aria-label="關閉">✕</button>
+          </div>
+          <div class="tv-ind-modal-tabs">
+            <button type="button" class="tv-mim-tab active" data-mim-tab="ma">均線</button>
+            <button type="button" class="tv-mim-tab" data-mim-tab="bb">布林通道</button>
+            <button type="button" class="tv-mim-tab" data-mim-tab="atr">ATR 通道</button>
+            <button type="button" class="tv-mim-tab" data-mim-tab="sar">SAR</button>
+          </div>
+          <div id="tv-mim-body" class="tv-ind-modal-body"></div>
+          <div class="tv-ind-modal-foot">
+            <button type="button" id="tv-mim-reset" class="ghost-btn sm">預設值</button>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="tv-mim-cancel" class="ghost-btn sm">取消</button>
+              <button type="button" id="tv-mim-ok" class="btn sm">確認</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- TradingView-style Sub-Indicator Settings Modal (輸入 / 樣式) -->
       <div id="tv-ind-modal" class="tv-ind-modal-overlay hidden">
         <div class="tv-ind-modal" role="dialog" aria-modal="true">
@@ -1253,6 +1435,14 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     ctx.restore();
   }
 
+  function getMainCalc() {
+    const key = `${series.length}|${series[series.length - 1]?.date || ''}|${JSON.stringify(mainCfg)}`;
+    if (mainCalcCache.key !== key) {
+      mainCalcCache = { key, data: computeMainIndicators(series, mainCfg) };
+    }
+    return mainCalcCache.data;
+  }
+
   function getSubCalc() {
     const cfg = subCfg[subType];
     const key = `${subType}|${series.length}|${series[series.length - 1]?.date || ''}|${JSON.stringify(cfg)}`;
@@ -1294,11 +1484,22 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       <span>量 <strong>${fmtInt(st.volumeLots)} 張</strong></span>
     `;
 
+    const mc = getMainCalc();
     const parts = [];
-    if (indFlags.ma5) parts.push(`<span style="color:#38bdf8;">MA5 ${formatPrice(st.ma5)}</span>`);
-    if (indFlags.ma20) parts.push(`<span style="color:#fbbf24;">MA20 ${formatPrice(st.ma20)}</span>`);
-    if (indFlags.ma60) parts.push(`<span style="color:#c084fc;">MA60 ${formatPrice(st.ma60)}</span>`);
-    if (indFlags.bb) parts.push(`<span style="color:#a78bfa;">BB ${formatPrice(st.bbUpper)} / ${formatPrice(st.bbLower)}</span>`);
+    mainCfg.mas.forEach((m, mi) => {
+      if (m.enabled && mc.maLines[mi]) {
+        parts.push(`<span style="color:${esc(m.color)};">${m.type}${m.period} ${formatPrice(mc.maLines[mi][idx])}</span>`);
+      }
+    });
+    if (mainCfg.bb.enabled && mc.bb) {
+      parts.push(`<span style="color:${esc(mainCfg.bb.upperColor)};">BB(${mainCfg.bb.period},${mainCfg.bb.mult}) ${formatPrice(mc.bb.upper[idx])}/${formatPrice(mc.bb.lower[idx])}</span>`);
+    }
+    if (mainCfg.atr.enabled && mc.atr) {
+      parts.push(`<span style="color:${esc(mainCfg.atr.upperColor)};">ATR(${mainCfg.atr.period},${mainCfg.atr.mult}) ${formatPrice(mc.atr.upper[idx])}/${formatPrice(mc.atr.lower[idx])}</span>`);
+    }
+    if (mainCfg.sar.enabled && mc.sar) {
+      parts.push(`<span style="color:${esc(mainCfg.sar.color)};">SAR ${formatPrice(mc.sar[idx])}</span>`);
+    }
     mainIndVals.innerHTML = parts.join(' ');
 
     const sc = getSubCalc();
@@ -1367,19 +1568,29 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     const ctx = mainCanvas.getContext('2d');
     ctx.clearRect(0, 0, chartW, mainH);
 
+    const mc = getMainCalc();
     if (autoScale || !manualPriceBounds) {
       let minP = Infinity, maxP = -Infinity;
       for (let i = rng.start; i < dataEnd; i++) {
         const b = series[i]; if (!b) continue;
         if (b.low < minP) minP = b.low;
         if (b.high > maxP) maxP = b.high;
-        if (indFlags.bb) {
-          if (b.bbLower != null && b.bbLower < minP) minP = b.bbLower;
-          if (b.bbUpper != null && b.bbUpper > maxP) maxP = b.bbUpper;
+        mainCfg.mas.forEach((m, mi) => {
+          const v = m.enabled && mc.maLines[mi] ? mc.maLines[mi][i] : null;
+          if (v != null) { if (v < minP) minP = v; if (v > maxP) maxP = v; }
+        });
+        if (mc.bb) {
+          if (mc.bb.lower[i] != null && mc.bb.lower[i] < minP) minP = mc.bb.lower[i];
+          if (mc.bb.upper[i] != null && mc.bb.upper[i] > maxP) maxP = mc.bb.upper[i];
         }
-        if (indFlags.ma5 && b.ma5 != null) { if (b.ma5 < minP) minP = b.ma5; if (b.ma5 > maxP) maxP = b.ma5; }
-        if (indFlags.ma20 && b.ma20 != null) { if (b.ma20 < minP) minP = b.ma20; if (b.ma20 > maxP) maxP = b.ma20; }
-        if (indFlags.ma60 && b.ma60 != null) { if (b.ma60 < minP) minP = b.ma60; if (b.ma60 > maxP) maxP = b.ma60; }
+        if (mc.atr) {
+          if (mc.atr.lower[i] != null && mc.atr.lower[i] < minP) minP = mc.atr.lower[i];
+          if (mc.atr.upper[i] != null && mc.atr.upper[i] > maxP) maxP = mc.atr.upper[i];
+        }
+        if (mc.sar && mc.sar[i] != null) {
+          if (mc.sar[i] < minP) minP = mc.sar[i];
+          if (mc.sar[i] > maxP) maxP = mc.sar[i];
+        }
       }
       if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
         const lastC = series[series.length - 1]?.close || 100;
@@ -1427,21 +1638,39 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       }
     }
 
-    const drawOverlay = (key, color, dashed = false) => {
-      ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+    const drawOverlayArr = (arr, color, dashed = false, width = 1.6) => {
+      if (!arr) return;
+      ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width;
       if (dashed) ctx.setLineDash([4, 3]);
       ctx.beginPath(); let st = false;
       for (let i = rng.start; i < dataEnd; i++) {
-        const v = series[i]?.[key]; if (v == null) continue;
+        const v = arr[i]; if (v == null || !Number.isFinite(v)) continue;
         const x = xForIdx(i, rng), y = yForPrice(v);
         if (!st) { ctx.moveTo(x, y); st = true; } else ctx.lineTo(x, y);
       }
       ctx.stroke(); ctx.restore();
     };
-    if (indFlags.ma5) drawOverlay('ma5', '#38bdf8');
-    if (indFlags.ma20) drawOverlay('ma20', '#fbbf24');
-    if (indFlags.ma60) drawOverlay('ma60', '#c084fc');
-    if (indFlags.bb) { drawOverlay('bbUpper', '#a78bfa', true); if (!indFlags.ma20) drawOverlay('ma20', '#fbbf24', true); drawOverlay('bbLower', '#a78bfa', true); }
+    mainCfg.mas.forEach((m, mi) => {
+      if (m.enabled && mc.maLines[mi]) drawOverlayArr(mc.maLines[mi], m.color, false, 1.6);
+    });
+    if (mainCfg.bb.enabled && mc.bb) {
+      drawOverlayArr(mc.bb.upper, mainCfg.bb.upperColor, true, 1.4);
+      drawOverlayArr(mc.bb.mid, mainCfg.bb.midColor, false, 1.3);
+      drawOverlayArr(mc.bb.lower, mainCfg.bb.lowerColor, true, 1.4);
+    }
+    if (mainCfg.atr.enabled && mc.atr) {
+      drawOverlayArr(mc.atr.upper, mainCfg.atr.upperColor, true, 1.4);
+      drawOverlayArr(mc.atr.mid, mainCfg.atr.midColor, false, 1.3);
+      drawOverlayArr(mc.atr.lower, mainCfg.atr.lowerColor, true, 1.4);
+    }
+    if (mainCfg.sar.enabled && mc.sar) {
+      ctx.save(); ctx.fillStyle = mainCfg.sar.color;
+      for (let i = rng.start; i < dataEnd; i++) {
+        const v = mc.sar[i]; if (v == null || !Number.isFinite(v)) continue;
+        ctx.beginPath(); ctx.arc(xForIdx(i, rng), yForPrice(v), 2.8, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
 
     if (!hideDrawings) drawings.forEach((d, idx) => renderSingleDrawing(ctx, d, rng, false, idx === selectedDrawingIdx));
 
@@ -2386,10 +2615,110 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     showToast('已顯示上方浮動屬性列，可直接調整粗細／字體大小／粗體／虛線');
   });
 
-  root.querySelectorAll('.tv-ind-chip').forEach(btn => btn.addEventListener('click', () => {
-    indFlags[btn.dataset.ind] = !indFlags[btn.dataset.ind];
-    btn.classList.toggle('on', indFlags[btn.dataset.ind]); renderAll();
+  // Unified Main-Indicator Settings Modal (均線 / 布林通道 / ATR通道 / SAR)
+  const mainModal = root.querySelector('#tv-main-ind-modal');
+  const mimBody = root.querySelector('#tv-mim-body');
+  let mimTab = 'ma';
+  let mimDraft = null;
+
+  const renderMainModalBody = () => {
+    if (!mimDraft || !mimBody) return;
+    if (mimTab === 'ma') {
+      mimBody.innerHTML = `
+        <div style="font-size:12px;color:#94a3b8;">最多可勾選 5 條均線，各自選擇公式（SMA / EMA / WMA）、週期與顏色：</div>
+        ${mimDraft.mas.map((m, i) => `
+          <div class="tv-main-ma-row">
+            <label class="tv-im-check"><input type="checkbox" data-ma-idx="${i}" data-ma-field="enabled" ${m.enabled ? 'checked' : ''} /><span>線 ${i + 1}</span></label>
+            <select data-ma-idx="${i}" data-ma-field="type" class="tv-im-sel">
+              <option value="SMA" ${m.type === 'SMA' ? 'selected' : ''}>SMA</option>
+              <option value="EMA" ${m.type === 'EMA' ? 'selected' : ''}>EMA</option>
+              <option value="WMA" ${m.type === 'WMA' ? 'selected' : ''}>WMA</option>
+            </select>
+            <input type="number" min="2" max="500" data-ma-idx="${i}" data-ma-field="period" value="${m.period}" class="tv-im-num" style="width:74px;" />
+            <input type="color" data-ma-idx="${i}" data-ma-field="color" value="${esc(m.color)}" class="tv-im-color" />
+          </div>
+        `).join('')}
+      `;
+      mimBody.querySelectorAll('[data-ma-idx]').forEach(el => {
+        const ev = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+        el.addEventListener(ev, () => {
+          const i = Number(el.dataset.maIdx);
+          const f = el.dataset.maField;
+          mimDraft.mas[i][f] = el.type === 'checkbox' ? el.checked : (f === 'period' ? Number(el.value) : el.value);
+        });
+      });
+    } else if (mimTab === 'bb') {
+      const bb = mimDraft.bb;
+      mimBody.innerHTML = `
+        <label class="tv-im-check"><input type="checkbox" data-bb="enabled" ${bb.enabled ? 'checked' : ''} /><strong>啟用布林通道（Bollinger Bands）</strong></label>
+        <div class="tv-im-row"><span>天數 (Period)</span><input type="number" min="2" max="200" data-bb="period" value="${bb.period}" class="tv-im-num" /></div>
+        <div class="tv-im-row"><span>乘數 (Multiplier)</span><input type="number" min="0.1" max="10" step="0.1" data-bb="mult" value="${bb.mult}" class="tv-im-num" /></div>
+        <div class="tv-im-style-row"><span>上軌顏色</span><input type="color" data-bb="upperColor" value="${esc(bb.upperColor)}" class="tv-im-color" /></div>
+        <div class="tv-im-style-row"><span>中軌顏色</span><input type="color" data-bb="midColor" value="${esc(bb.midColor)}" class="tv-im-color" /></div>
+        <div class="tv-im-style-row"><span>下軌顏色</span><input type="color" data-bb="lowerColor" value="${esc(bb.lowerColor)}" class="tv-im-color" /></div>
+      `;
+      mimBody.querySelectorAll('[data-bb]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
+        const k = el.dataset.bb;
+        bb[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+      }));
+    } else if (mimTab === 'atr') {
+      const atr = mimDraft.atr;
+      mimBody.innerHTML = `
+        <label class="tv-im-check"><input type="checkbox" data-atr="enabled" ${atr.enabled ? 'checked' : ''} /><strong>啟用 ATR 通道（EMA ± 乘數×ATR）</strong></label>
+        <div class="tv-im-row"><span>週期 (Period)</span><input type="number" min="2" max="200" data-atr="period" value="${atr.period}" class="tv-im-num" /></div>
+        <div class="tv-im-row"><span>乘數 (Multiplier)</span><input type="number" min="0.1" max="10" step="0.1" data-atr="mult" value="${atr.mult}" class="tv-im-num" /></div>
+        <div class="tv-im-style-row"><span>上軌顏色</span><input type="color" data-atr="upperColor" value="${esc(atr.upperColor)}" class="tv-im-color" /></div>
+        <div class="tv-im-style-row"><span>中軌顏色</span><input type="color" data-atr="midColor" value="${esc(atr.midColor)}" class="tv-im-color" /></div>
+        <div class="tv-im-style-row"><span>下軌顏色</span><input type="color" data-atr="lowerColor" value="${esc(atr.lowerColor)}" class="tv-im-color" /></div>
+      `;
+      mimBody.querySelectorAll('[data-atr]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
+        const k = el.dataset.atr;
+        atr[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+      }));
+    } else {
+      const sar = mimDraft.sar;
+      mimBody.innerHTML = `
+        <label class="tv-im-check"><input type="checkbox" data-sar="enabled" ${sar.enabled ? 'checked' : ''} /><strong>啟用 SAR 指標（Parabolic SAR）</strong></label>
+        <div class="tv-im-row"><span>起始 (Start)</span><input type="number" min="0.001" max="0.5" step="0.005" data-sar="start" value="${sar.start}" class="tv-im-num" /></div>
+        <div class="tv-im-row"><span>增量 (Increment)</span><input type="number" min="0.001" max="0.5" step="0.005" data-sar="step" value="${sar.step}" class="tv-im-num" /></div>
+        <div class="tv-im-row"><span>最大值 (Max)</span><input type="number" min="0.01" max="1" step="0.01" data-sar="max" value="${sar.max}" class="tv-im-num" /></div>
+        <div class="tv-im-style-row"><span>指標點顏色</span><input type="color" data-sar="color" value="${esc(sar.color)}" class="tv-im-color" /></div>
+      `;
+      mimBody.querySelectorAll('[data-sar]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
+        const k = el.dataset.sar;
+        sar[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+      }));
+    }
+  };
+
+  root.querySelector('#tv-main-cfg-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mimDraft = cloneSubCfg(mainCfg);
+    mimTab = 'ma';
+    mainModal?.querySelectorAll('.tv-mim-tab').forEach(b => b.classList.toggle('active', b.dataset.mimTab === mimTab));
+    renderMainModalBody();
+    mainModal?.classList.remove('hidden');
+  });
+  root.querySelector('#tv-mim-close')?.addEventListener('click', () => mainModal?.classList.add('hidden'));
+  root.querySelector('#tv-mim-cancel')?.addEventListener('click', () => mainModal?.classList.add('hidden'));
+  mainModal?.addEventListener('click', (e) => { if (e.target === mainModal) mainModal.classList.add('hidden'); });
+  mainModal?.querySelectorAll('.tv-mim-tab').forEach(btn => btn.addEventListener('click', () => {
+    mimTab = btn.dataset.mimTab;
+    mainModal.querySelectorAll('.tv-mim-tab').forEach(b => b.classList.toggle('active', b.dataset.mimTab === mimTab));
+    renderMainModalBody();
   }));
+  root.querySelector('#tv-mim-reset')?.addEventListener('click', () => {
+    mimDraft = cloneSubCfg(DEFAULT_MAIN_CFG);
+    renderMainModalBody();
+  });
+  root.querySelector('#tv-mim-ok')?.addEventListener('click', () => {
+    if (mimDraft) {
+      mainCfg = cloneSubCfg(mimDraft);
+      try { localStorage.setItem(STORAGE_MAIN_CFG_KEY, JSON.stringify(mainCfg)); } catch {}
+      renderAll();
+    }
+    mainModal?.classList.add('hidden');
+  });
   root.querySelectorAll('.tv-tf-btn').forEach(btn => btn.addEventListener('click', () => switchTimeframe(btn.dataset.tf)));
   root.querySelectorAll('.tv-range-btn').forEach(btn => btn.addEventListener('click', () => applyQuickRange(btn.dataset.range)));
   root.querySelector('[data-tool="cursor"]')?.addEventListener('click', () => setTool('cursor'));

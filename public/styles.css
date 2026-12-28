@@ -2045,6 +2045,48 @@ th.sortable-th[data-sort-dir="desc"] .sort-arrows .arr-down {
   background: #0d1324;
 }
 
+.tv-main-cfg-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  background: #162032;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.tv-main-cfg-btn:hover {
+  border-color: #38bdf8;
+  background: #1e293b;
+  color: #fff;
+}
+.tv-main-ind-modal {
+  width: min(410px, 95vw);
+}
+.tv-mim-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: #94a3b8;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tv-mim-tab.active {
+  color: #f8fafc;
+  border-bottom-color: #2563EB;
+}
+.tv-main-ma-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .tv-symbol-wrap {
   position: relative;
   display: inline-flex;

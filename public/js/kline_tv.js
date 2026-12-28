@@ -872,20 +872,57 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     setTimeout(() => { inlineInput.focus(); inlineInput.select(); }, 20);
   }
 
+  function snapToBarClose(pt) {
+    const idx = Math.max(0, Math.min(series.length - 1, Math.round(pt.idx)));
+    const bar = series[idx];
+    if (bar && Number.isFinite(bar.close)) {
+      return { idx, price: bar.close, date: bar.date };
+    }
+    return pt;
+  }
+
+  function ensurePriceNotePoints(d) {
+    if (d.type !== 'pricenote' || !Array.isArray(d.points) || !d.points[0]) return d.points || [];
+    if (d.points.length < 2 || !d.points[1]) {
+      const p0 = d.points[0];
+      const span = Math.max(0.5, (lastRawBounds.maxP || p0.price * 1.1) - (lastRawBounds.minP || p0.price * 0.9));
+      d.points = [p0, { idx: Math.max(0, p0.idx - 6), price: p0.price + span * 0.14 }];
+    }
+    return d.points;
+  }
+
+  function getPriceNoteBoxRect(d, p1) {
+    const p0 = d.points[0];
+    const fSz = d.fontSize || 12.5;
+    const msg = `${formatPrice(p0.price)}${d.text && d.text !== '觀察價位' ? '｜' + d.text : ''}`;
+    const tempCtx = mainCanvas.getContext('2d');
+    tempCtx.font = `700 ${fSz}px "Microsoft JhengHei", Consolas, sans-serif`;
+    const tw = tempCtx.measureText(msg).width + 16;
+    const th = fSz + 10;
+    return { x: p1.x - tw / 2, y: p1.y - th / 2, w: tw, h: th, msg, fSz };
+  }
+
   function commitInlineTextEditor() {
     if (!activeEditorInfo) return;
-    const text = inlineInput.value.trim();
+    const rawText = inlineInput.value.trim();
     const info = activeEditorInfo;
     activeEditorInfo = null;
     inlineEditor.classList.add('hidden');
-    if (!text) return;
+    if (!rawText && info.type !== 'pricenote') return;
 
     if (info.mode === 'create') {
+      let pts = [info.pt];
+      if (info.type === 'pricenote') {
+        const anchorPt = snapToBarClose(info.pt);
+        const span = Math.max(0.5, (lastRawBounds.maxP || anchorPt.price * 1.1) - (lastRawBounds.minP || anchorPt.price * 0.9));
+        const labelPt = { idx: Math.max(0, anchorPt.idx - 6), price: anchorPt.price + span * 0.14 };
+        pts = [anchorPt, labelPt];
+      }
       const newObj = {
         type: info.type,
         color: info.type === 'pricenote' ? '#3b82f6' : activeColor,
-        points: [info.pt],
-        text,
+        points: pts,
+        text: rawText,
         fontSize: info.type === 'text' ? 24 : 13,
         bold: true,
         showBg: info.type === 'text'
@@ -897,7 +934,7 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       syncFloatProps();
       setTool('cursor');
     } else if (info.mode === 'edit' && drawings[info.idx]) {
-      drawings[info.idx].text = text;
+      drawings[info.idx].text = rawText;
       persistDrawings();
       renderAll();
     }
@@ -917,6 +954,17 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
     if (dIdx == null || !drawings[dIdx]) return -1;
     const d = drawings[dIdx];
     if (d.type === 'brush' || d.type === 'highlighter') return -1;
+    if (d.type === 'pricenote') {
+      ensurePriceNotePoints(d);
+      const p0 = pointToPixel(d.points[0], rng);
+      const p1 = pointToPixel(d.points[1], rng);
+      if (p0 && Math.hypot(mx - p0.x, my - p0.y) <= Math.max(tol, 12)) return 0; // Anchor dot (snaps to K close)
+      if (p1) {
+        const box = getPriceNoteBoxRect(d, p1);
+        if (mx >= box.x - 6 && mx <= box.x + box.w + 6 && my >= box.y - 6 && my <= box.y + box.h + 6) return 1; // Drag label independently!
+      }
+      return -1;
+    }
     const pts = (d.points || []).map(p => pointToPixel(p, rng)).filter(Boolean);
     for (let i = 0; i < pts.length; i++) {
       if (Math.hypot(mx - pts[i].x, my - pts[i].y) <= tol) return i;
@@ -966,7 +1014,14 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         const fSz = d.fontSize || 20;
         const boxW = Math.max(60, (d.text || '').length * fSz * 0.95);
         if (d.type === 'pricenote') {
-          if (Math.hypot(mx - p0.x, my - p0.y) <= 14 || (mx >= p0.x - 95 && mx <= p0.x + 25 && my >= p0.y - 68 && my <= p0.y - 18)) return i;
+          ensurePriceNotePoints(d);
+          const pn1 = pointToPixel(d.points[1], rng);
+          if (Math.hypot(mx - p0.x, my - p0.y) <= 14) return i;
+          if (pn1) {
+            const box = getPriceNoteBoxRect(d, pn1);
+            if (mx >= box.x - 6 && mx <= box.x + box.w + 6 && my >= box.y - 6 && my <= box.y + box.h + 6) return i;
+            if (distToSegment(mx, my, p0.x, p0.y, pn1.x, pn1.y) <= HIT_TOL) return i;
+          }
         } else if (mx >= p0.x - 16 && mx <= p0.x + boxW + 16 && my >= p0.y - fSz - 14 && my <= p0.y + 14) {
           return i;
         }
@@ -1086,25 +1141,26 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       }
       ctx.fillText(msg, p0.x + 5, p0.y - 3);
     } else if (d.type === 'pricenote') {
-      // Screenshot 2 style: Callout pill tag with thin blue diagonal line down to candle anchor dot!
-      const fSz = d.fontSize || 12.5;
-      const msg = `${formatPrice(p0.price)}${d.text && d.text !== '觀察價位' ? '｜' + d.text : ''}`;
+      // Independent 2-point Price Note: anchor dot snaps to K-bar close, label box drags freely anywhere!
+      ensurePriceNotePoints(d);
+      const pn1 = pointToPixel(d.points[1], rng) || { x: p0.x - 56, y: p0.y - 42 };
+      const box = getPriceNoteBoxRect(d, pn1);
+      const cx = box.x + box.w / 2;
+      const cy = box.y + box.h / 2;
       ctx.setLineDash([]); ctx.shadowBlur = 0;
-      ctx.font = `700 ${fSz}px "Microsoft JhengHei", Consolas, sans-serif`;
-      const tw = ctx.measureText(msg).width + 14;
-      const th = fSz + 10;
-      const boxX = p0.x - tw - 18;
-      const boxY = p0.y - th - 26;
       ctx.strokeStyle = color; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(boxX + tw * 0.75, boxY + th); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(cx, cy); ctx.stroke();
       ctx.fillStyle = color;
-      ctx.fillRect(boxX, boxY, tw, th);
-      if (isSelected) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(boxX, boxY, tw, th); }
+      ctx.fillRect(box.x, box.y, box.w, box.h);
+      if (isSelected) {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(box.x, box.y, box.w, box.h);
+      }
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(msg, boxX + 7, boxY + th - 6);
-      ctx.beginPath(); ctx.arc(p0.x, p0.y, 4, 0, Math.PI * 2);
+      ctx.font = `700 ${box.fSz}px "Microsoft JhengHei", Consolas, sans-serif`;
+      ctx.fillText(box.msg, box.x + 8, box.y + box.h - 6);
+      ctx.beginPath(); ctx.arc(p0.x, p0.y, isSelected ? 5.5 : 4, 0, Math.PI * 2);
       ctx.fillStyle = '#090e1a'; ctx.fill();
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.strokeStyle = isSelected ? '#ffffff' : color; ctx.lineWidth = 2; ctx.stroke();
     } else if (d.type === 'note') {
       const fSz = d.fontSize || 13;
       const msg = d.text || '筆記';
@@ -1731,7 +1787,11 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       const d = drawings[dragDrawIdx];
       panMoved = true;
       if (dragDrawMode === 'handle' && dragHandleIdx >= 0) {
-        d.points[dragHandleIdx] = curPt;
+        if (d.type === 'pricenote' && dragHandleIdx === 0) {
+          d.points[0] = snapToBarClose(curPt); // Anchor snaps to K-bar close; label stays put!
+        } else {
+          d.points[dragHandleIdx] = curPt; // Label moves freely without moving anchor!
+        }
       } else if (dragDrawMode === 'move' && dragStartDataPt && dragOrigPoints) {
         const dIdx = curPt.idx - dragStartDataPt.idx;
         const dPrice = curPt.price - dragStartDataPt.price;
@@ -1828,9 +1888,16 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         if (hit != null) {
           selectedDrawingIdx = hit; syncFloatProps();
           if (!lockDrawings) {
-            dragDrawMode = 'move'; dragDrawIdx = hit;
-            dragStartDataPt = pt;
-            dragOrigPoints = (drawings[hit].points || []).map(p => ({ ...p }));
+            if (drawings[hit].type === 'pricenote') {
+              const pHitIdx = hitTestHandle(x, y, hit, rng, 14);
+              dragDrawMode = 'handle';
+              dragDrawIdx = hit;
+              dragHandleIdx = pHitIdx >= 0 ? pHitIdx : 1;
+            } else {
+              dragDrawMode = 'move'; dragDrawIdx = hit;
+              dragStartDataPt = pt;
+              dragOrigPoints = (drawings[hit].points || []).map(p => ({ ...p }));
+            }
           }
           renderAll();
           return;
@@ -2062,9 +2129,16 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
         if (hit != null) {
           selectedDrawingIdx = hit; syncFloatProps();
           if (!lockDrawings) {
-            dragDrawMode = 'move'; dragDrawIdx = hit;
-            dragStartDataPt = pt;
-            dragOrigPoints = (drawings[hit].points || []).map(p => ({ ...p }));
+            if (drawings[hit].type === 'pricenote') {
+              const pHitIdx = hitTestHandle(x, y, hit, rng, 22);
+              dragDrawMode = 'handle';
+              dragDrawIdx = hit;
+              dragHandleIdx = pHitIdx >= 0 ? pHitIdx : 1;
+            } else {
+              dragDrawMode = 'move'; dragDrawIdx = hit;
+              dragStartDataPt = pt;
+              dragOrigPoints = (drawings[hit].points || []).map(p => ({ ...p }));
+            }
           }
           renderAll();
           return;
@@ -2128,7 +2202,11 @@ export function mountTradingViewWorkbench(container, stockPayload, opts = {}) {
       const pt = pixelToDataPoint(x, y, rng);
       const d = drawings[dragDrawIdx];
       if (dragDrawMode === 'handle' && dragHandleIdx >= 0 && d.points?.[dragHandleIdx]) {
-        d.points[dragHandleIdx] = pt;
+        if (d.type === 'pricenote' && dragHandleIdx === 0) {
+          d.points[0] = snapToBarClose(pt);
+        } else {
+          d.points[dragHandleIdx] = pt;
+        }
       } else if (dragDrawMode === 'move' && dragStartDataPt && dragOrigPoints) {
         const dIdx = pt.idx - dragStartDataPt.idx;
         const dPrice = pt.price - dragStartDataPt.price;

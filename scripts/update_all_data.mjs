@@ -122,6 +122,46 @@ function extractYahooRootApp(html) {
   return JSON.parse(raw);
 }
 
+async function fetchTwseDailyQuotesPrimary() {
+  try {
+    const json = await fetchJson('https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&type=ALLBUT0999', { timeout: 20000 });
+    const tbl = (json?.tables || []).find(t => String(t?.title || '').includes('每日收盤行情') && Array.isArray(t?.data) && t.data.length > 100);
+    if (json?.stat === 'OK' && tbl && /^\d{8}$/.test(String(json.date || ''))) {
+      const ds = String(json.date);
+      const iso = `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}`;
+      const rows = tbl.data.map(r => {
+        const signRaw = String(r[9] || '');
+        const isNeg = signRaw.includes('-') || signRaw.toLowerCase().includes('green');
+        const mag = String(r[10] || '').replace(/,/g, '').trim();
+        const chg = mag && !Number.isNaN(Number(mag)) ? (isNeg ? `-${mag}` : mag) : '0';
+        return {
+          Date: iso,
+          Code: String(r[0] || '').trim(),
+          Name: String(r[1] || '').trim(),
+          TradeVolume: r[2],
+          Transaction: r[3],
+          TradeValue: r[4],
+          OpeningPrice: r[5],
+          HighestPrice: r[6],
+          LowestPrice: r[7],
+          ClosingPrice: r[8],
+          Change: chg
+        };
+      }).filter(x => x.Code);
+      if (rows.length > 100) {
+        console.log(`  -> 使用證交所主站 MI_INDEX 收盤表（日期: ${iso}，共 ${rows.length} 檔）`);
+        return rows;
+      }
+    }
+  } catch (e) {
+    console.warn('  [Warn] TWSE_MI_INDEX 失敗，改用 OpenAPI 備援:', e.message);
+  }
+  return fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', { timeout: 20000 }).catch(e => {
+    console.warn('  [Warn] TWSE_STOCK_DAY_ALL:', e.message);
+    return [];
+  });
+}
+
 async function main() {
   const startedAt = Date.now();
   console.log('=== 股海萬事通 v1.5.2 盤後資料建置與自動更新引擎啟動 ===');
@@ -146,7 +186,7 @@ async function main() {
   ] = await Promise.all([
     fetchIsinMaster().catch(e => { console.warn('  [Warn] ISIN fallback to cached master:', e.message); return new Map(); }),
     fetchSitcaAnnualExpenseRatios().catch(() => new Map()),
-    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', { timeout: 20000 }).catch(e => { console.warn('  [Warn] TWSE_STOCK_DAY_ALL:', e.message); return []; }),
+    fetchTwseDailyQuotesPrimary(),
     fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', { timeout: 20000 }).catch(() => []),
     fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes', { timeout: 20000 }).catch(e => { console.warn('  [Warn] TPEX_QUOTES:', e.message); return []; }),
     fetchJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis', { timeout: 20000 }).catch(() => []),

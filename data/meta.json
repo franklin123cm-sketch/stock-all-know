@@ -1,9 +1,9 @@
 {
   "appVersion": "v1.5.2",
-  "dataDate": "2026-12-30",
+  "dataDate": "2026-12-31",
   "tdccDate": "2026-12-24",
-  "taifexDate": "2026-12-30",
-  "builtAt": "2026-12-30T11:06:07.588Z",
+  "taifexDate": "2026-12-31",
+  "builtAt": "2026-12-31T11:08:37.625Z",
   "updateScheduleNote": "盤後更新、今日資料約晚間 18:30 後換上（每日盤後自動檢查新上市／下市證券與 ETF）",
   "totalSecurities": 2421,
   "totalEtfs": 379,
